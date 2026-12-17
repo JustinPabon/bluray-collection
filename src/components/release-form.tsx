@@ -1,0 +1,186 @@
+"use client";
+
+import { useActionState, useState } from "react";
+import { saveRelease } from "@/app/actions";
+import { EDITION_TYPES, FORMATS, REGIONS, type Release } from "@/db/schema";
+import type { LabelWithLines } from "@/lib/queries";
+import { filmInputSchema, type FilmInput, type FormState } from "@/lib/validation";
+import { CopyFields } from "./copy-fields";
+import { FilmPicker } from "./film-picker";
+import { Checkbox, Field, FormMessage, SubmitButton } from "./form";
+
+type Props = {
+  labels: LabelWithLines[];
+  /** Present when editing an existing release. */
+  release?: Release;
+  films?: FilmInput[];
+};
+
+function filmsFromValues(json: string | undefined): FilmInput[] | null {
+  if (!json) return null;
+  try {
+    const parsed = filmInputSchema.array().safeParse(JSON.parse(json));
+    return parsed.success ? parsed.data : null;
+  } catch {
+    return null;
+  }
+}
+
+export function ReleaseForm({ labels, release, films = [] }: Props) {
+  const [state, formAction] = useActionState<FormState, FormData>(saveRelease, { errors: {} });
+  const editing = Boolean(release);
+  const errors = state.errors;
+
+  // After a failed submit, prefer what the user typed over the original values.
+  const v = (name: string, fallback: unknown) => state.values?.[name] ?? (fallback == null ? "" : String(fallback));
+  const checked = (name: string, fallback: boolean) => (state.values ? state.values[name] === "on" : fallback);
+
+  const [own, setOwn] = useState(!editing);
+  const spineLineIds = new Set(labels.flatMap((l) => l.lines.filter((ln) => ln.hasSpineNumbers).map((ln) => ln.id)));
+  const [lineId, setLineId] = useState(v("lineId", release?.lineId));
+
+  return (
+    // key: remount after each failed submit so defaultValues pick up the echoed values
+    <form action={formAction} key={JSON.stringify(state.values ?? null)} className="space-y-8">
+      {release && <input type="hidden" name="id" value={release.id} />}
+
+      <section className="space-y-4">
+        <h2 className="text-lg font-semibold">Films</h2>
+        <FilmPicker initial={filmsFromValues(state.values?.films) ?? films} error={errors.films} />
+      </section>
+
+      <section className="space-y-4">
+        <h2 className="text-lg font-semibold">Release</h2>
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          <Field label="Label / line" name="lineId" errors={errors} className="sm:col-span-2">
+            <select
+              id="lineId"
+              name="lineId"
+              className="input"
+              value={lineId}
+              onChange={(e) => setLineId(e.target.value)}
+            >
+              <option value="">Choose…</option>
+              {labels.map(({ label, lines }) =>
+                lines.length ? (
+                  <optgroup key={label.id} label={label.name}>
+                    {lines.map((ln) => (
+                      <option key={ln.id} value={ln.id}>
+                        {ln.name}
+                      </option>
+                    ))}
+                  </optgroup>
+                ) : null,
+              )}
+            </select>
+          </Field>
+          <Field label="Spine #" name="spineNumber" errors={errors}>
+            <input
+              id="spineNumber"
+              name="spineNumber"
+              inputMode="numeric"
+              defaultValue={v("spineNumber", release?.spineNumber)}
+              placeholder={spineLineIds.has(Number(lineId)) ? "e.g. 1043" : "n/a for this line"}
+              className="input"
+            />
+          </Field>
+          <Field label="Release date" name="releaseDate" errors={errors}>
+            <input
+              id="releaseDate"
+              name="releaseDate"
+              type="date"
+              defaultValue={v("releaseDate", release?.releaseDate)}
+              className="input"
+            />
+          </Field>
+          <Field label="Release title" name="title" errors={errors} className="sm:col-span-2">
+            <input
+              id="title"
+              name="title"
+              defaultValue={v("title", release?.title)}
+              placeholder="Usually the film title, or the box set name"
+              className="input"
+            />
+          </Field>
+          <Field label="Format" name="format" errors={errors}>
+            <select id="format" name="format" defaultValue={v("format", release?.format ?? "BD")} className="input">
+              {FORMATS.map((f) => (
+                <option key={f}>{f}</option>
+              ))}
+            </select>
+          </Field>
+          <Field label="Region" name="region" errors={errors}>
+            <select id="region" name="region" defaultValue={v("region", release?.region)} className="input">
+              <option value="">—</option>
+              {REGIONS.map((r) => (
+                <option key={r} value={r}>
+                  {r === "free" ? "Region free" : `Region ${r}`}
+                </option>
+              ))}
+            </select>
+          </Field>
+          <Field label="Edition" name="editionType" errors={errors}>
+            <select
+              id="editionType"
+              name="editionType"
+              defaultValue={v("editionType", release?.editionType ?? "standard")}
+              className="input"
+            >
+              {EDITION_TYPES.map((e) => (
+                <option key={e}>{e}</option>
+              ))}
+            </select>
+          </Field>
+          <Field label="Limited to (qty)" name="limitedQty" errors={errors}>
+            <input
+              id="limitedQty"
+              name="limitedQty"
+              inputMode="numeric"
+              defaultValue={v("limitedQty", release?.limitedQty)}
+              placeholder="e.g. 3000"
+              className="input"
+            />
+          </Field>
+          <Field label="UPC / EAN" name="upc" errors={errors}>
+            <input id="upc" name="upc" inputMode="numeric" defaultValue={v("upc", release?.upc)} className="input" />
+          </Field>
+          <div className="flex items-end pb-2">
+            <Checkbox name="isOop" label="Out of print" defaultChecked={checked("isOop", release?.isOop ?? false)} />
+          </div>
+          <Field label="Transfer notes" name="transferNotes" errors={errors} className="sm:col-span-2 lg:col-span-4">
+            <textarea
+              id="transferNotes"
+              name="transferNotes"
+              rows={2}
+              defaultValue={v("transferNotes", release?.transferNotes)}
+              placeholder="e.g. New 4K restoration from the original camera negative"
+              className="input"
+            />
+          </Field>
+        </div>
+      </section>
+
+      {!editing && (
+        <section className="space-y-4">
+          <label className="flex items-center gap-2 text-lg font-semibold">
+            <input
+              type="checkbox"
+              name="own"
+              checked={own}
+              onChange={(e) => setOwn(e.target.checked)}
+              className="size-4 accent-accent"
+            />
+            I own a copy
+          </label>
+          {own && <CopyFields errors={errors} values={state.values} />}
+        </section>
+      )}
+
+      <div className="flex items-center gap-4">
+        <SubmitButton>{editing ? "Save changes" : "Add release"}</SubmitButton>
+        <FormMessage message={state.message} isError />
+        {Object.keys(errors).length > 0 && <FormMessage message="Fix the highlighted fields." isError />}
+      </div>
+    </form>
+  );
+}

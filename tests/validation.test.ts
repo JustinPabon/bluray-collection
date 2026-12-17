@@ -1,0 +1,84 @@
+import { describe, expect, it } from "vitest";
+import { copyFieldsSchema, formValues, parseForm, releaseFormSchema } from "@/lib/validation";
+
+function fd(entries: Record<string, string>) {
+  const f = new FormData();
+  for (const [k, v] of Object.entries(entries)) f.append(k, v);
+  return f;
+}
+
+const film = { tmdbId: 11, title: "Suspiria", year: 1977, posterUrl: null };
+const validRelease = {
+  lineId: "3",
+  title: "Suspiria",
+  format: "4K",
+  editionType: "limited",
+  films: JSON.stringify([film]),
+};
+
+describe("releaseFormSchema", () => {
+  it("parses a minimal valid release and normalizes blanks", () => {
+    const r = parseForm(releaseFormSchema, fd({ ...validRelease, spineNumber: "", region: "", upc: "" }));
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.data.lineId).toBe(3);
+    expect(r.data.spineNumber).toBeUndefined();
+    expect(r.data.region).toBeUndefined();
+    expect(r.data.upc).toBeUndefined();
+    expect(r.data.isOop).toBe(false);
+    expect(r.data.own).toBe(false);
+    expect(r.data.films).toEqual([film]);
+    expect(r.data.tags).toEqual([]);
+  });
+
+  it("coerces numbers, checkboxes and strips UPC separators", () => {
+    const r = parseForm(
+      releaseFormSchema,
+      fd({ ...validRelease, spineNumber: "1043", limitedQty: "3000", isOop: "on", own: "on", upc: "7 15515-12345 6" }),
+    );
+    expect(r.ok && r.data).toMatchObject({ spineNumber: 1043, limitedQty: 3000, isOop: true, own: true, upc: "715515123456" });
+  });
+
+  it("reports field errors", () => {
+    const r = parseForm(
+      releaseFormSchema,
+      fd({ lineId: "", title: "  ", format: "VHS", editionType: "standard", films: "[]", spineNumber: "12a", releaseDate: "2024/01/01" }),
+    );
+    expect(r.ok).toBe(false);
+    if (r.ok) return;
+    expect(Object.keys(r.errors).sort()).toEqual(["films", "format", "lineId", "releaseDate", "spineNumber", "title"]);
+    expect(r.errors.films).toBe("Add at least one film");
+  });
+
+  it("rejects malformed film JSON", () => {
+    const r = parseForm(releaseFormSchema, fd({ ...validRelease, films: "{not json" }));
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.errors.films).toBeDefined();
+  });
+
+  it("rejects bad UPCs", () => {
+    const r = parseForm(releaseFormSchema, fd({ ...validRelease, upc: "12345" }));
+    expect(!r.ok && r.errors.upc).toMatch(/8–14 digits/);
+  });
+});
+
+describe("copyFieldsSchema", () => {
+  it("dedupes and lowercases tags", () => {
+    const r = parseForm(copyFieldsSchema, fd({ tags: "Giallo, rewatch, giallo , ,", pricePaid: "24.99" }));
+    expect(r.ok && r.data.tags).toEqual(["giallo", "rewatch"]);
+    expect(r.ok && r.data.pricePaid).toBe(24.99);
+  });
+
+  it("rejects a negative price", () => {
+    const r = parseForm(copyFieldsSchema, fd({ pricePaid: "-5" }));
+    expect(!r.ok && r.errors.pricePaid).toBeDefined();
+  });
+});
+
+describe("formValues", () => {
+  it("keeps string fields and drops React action internals", () => {
+    const f = fd({ title: "X", $ACTION_ID_abc: "" });
+    f.append("file", new Blob(["x"]));
+    expect(formValues(f)).toEqual({ title: "X" });
+  });
+});

@@ -19,6 +19,11 @@ export default function LabelsPage() {
   );
 }
 
+/** Only link http(s) URLs, so a stored value can never become a javascript: link. */
+function isWebUrl(url: string | null): url is string {
+  return !!url && /^https?:\/\//i.test(url);
+}
+
 async function Labels() {
   const groups = await getLabelsWithLines();
   return (
@@ -32,7 +37,18 @@ async function Labels() {
                 {label.name}
               </Link>
               <span className="text-xs text-muted">
-                {[label.country, label.website?.replace(/^https?:\/\/(www\.)?/, "")].filter(Boolean).join(" · ")}
+                {label.country}
+                {label.country && isWebUrl(label.website) && " · "}
+                {isWebUrl(label.website) && (
+                  <a
+                    href={label.website}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="underline decoration-dotted underline-offset-2 hover:text-foreground"
+                  >
+                    {label.website.replace(/^https?:\/\/(www\.)?/, "").replace(/\/$/, "")}
+                  </a>
+                )}
               </span>
             </div>
             <ul className="mt-2 divide-y divide-border text-sm">

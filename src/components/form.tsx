@@ -6,12 +6,15 @@ import type { FieldErrors } from "@/lib/validation";
 export function Field({
   label,
   name,
+  id = name,
   errors,
   className,
   children,
 }: {
   label: string;
   name: string;
+  /** The input's id, when it differs from its name (e.g. several copies of one form on a page). */
+  id?: string;
   errors?: FieldErrors;
   className?: string;
   children: React.ReactNode;
@@ -19,12 +22,12 @@ export function Field({
   const error = errors?.[name];
   return (
     <div className={className}>
-      <label htmlFor={name} className="field-label">
+      <label htmlFor={id} className="field-label">
         {label}
       </label>
       {children}
       {error && (
-        <p id={`${name}-error`} className="mt-1 text-xs text-danger">
+        <p id={`${id}-error`} className="mt-1 text-xs text-danger">
           {error}
         </p>
       )}

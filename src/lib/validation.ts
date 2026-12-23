@@ -97,7 +97,8 @@ export const featureFormSchema = z.object({
 export const labelFormSchema = z.object({
   name: z.preprocess(blank, z.string("Name is required").max(100)),
   country: optText(50),
-  website: z.preprocess(blank, z.url("Must be a URL").optional()),
+  // http(s) only: the labels page renders this as a link, and z.url() alone would accept javascript: URLs.
+  website: z.preprocess(blank, z.url({ protocol: /^https?$/, error: "Must be an http(s) URL" }).optional()),
 });
 
 export const lineFormSchema = z.object({

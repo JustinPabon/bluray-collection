@@ -3,7 +3,7 @@ import { notFound } from "next/navigation";
 import { Suspense } from "react";
 import { deleteCopy, deleteFeature, deleteRelease } from "@/app/actions";
 import { ConfirmButton } from "@/components/form";
-import { AddCopyForm, AddFeatureForm } from "@/components/release-subforms";
+import { AddCopyForm, AddFeatureForm, EditCopyForm } from "@/components/release-subforms";
 import { parseId } from "@/lib/ids";
 import { getRelease, type ReleaseDetail } from "@/lib/queries";
 
@@ -125,8 +125,8 @@ function CopiesSection({ detail }: { detail: ReleaseDetail }) {
       {copies.length > 0 && (
         <ul className="space-y-2">
           {copies.map((c) => (
-            <li key={c.id} className="card flex flex-col gap-2 p-3 text-sm sm:flex-row sm:items-start">
-              <div className="flex-1 space-y-1">
+            <li key={c.id} className="card flex flex-wrap items-start gap-2 p-3 text-sm">
+              <div className="basis-full space-y-1 sm:basis-0 sm:flex-1">
                 <div>
                   {[
                     c.acquiredOn && `Acquired ${c.acquiredOn}`,
@@ -149,6 +149,7 @@ function CopiesSection({ detail }: { detail: ReleaseDetail }) {
                 </div>
                 {c.notes && <p className="text-muted">{c.notes}</p>}
               </div>
+              <EditCopyForm copy={c} releaseId={release.id} />
               <ConfirmButton action={deleteCopy.bind(null, c.id, release.id)} confirmText="Remove this copy?">
                 Remove
               </ConfirmButton>

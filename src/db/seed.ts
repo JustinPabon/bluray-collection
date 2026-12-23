@@ -1,6 +1,7 @@
 /**
  * Seeds common boutique labels and their lines. Safe to run repeatedly:
- * existing labels and lines (matched by name) are left alone.
+ * existing labels and lines (matched by name) are left alone, except that a website
+ * known to be wrong in an earlier seed is corrected (see WRONG_SEED_WEBSITES).
  *
  * The has-spine-numbers flags are a starting point. Correct them on the
  * Labels page if a line numbers its releases differently than assumed here.
@@ -53,7 +54,7 @@ const SEED: SeedLabel[] = [
   {
     name: "Radiance Films",
     country: "UK",
-    website: "https://radiancefilms.com",
+    website: "https://www.radiancefilms.co.uk",
     lines: [{ name: "Radiance Films", spines: true }],
   },
   {
@@ -86,14 +87,21 @@ const SEED: SeedLabel[] = [
   {
     name: "88 Films",
     country: "UK",
-    website: "https://88films.co.uk",
+    website: "https://88films.us",
     lines: [{ name: "The Italian Collection", spines: true }],
   },
 ];
 
+/**
+ * Websites an earlier version of this seed got wrong. A label still carrying one of these is
+ * updated to the current SEED value; any website the user set themselves is left alone.
+ */
+const WRONG_SEED_WEBSITES = new Set(["https://radiancefilms.com", "https://88films.co.uk"]);
+
 async function main() {
   let addedLabels = 0;
   let addedLines = 0;
+  let fixedWebsites = 0;
 
   for (const l of SEED) {
     let label = (
@@ -105,6 +113,13 @@ async function main() {
         .values({ name: l.name, country: l.country, website: l.website })
         .returning();
       addedLabels++;
+    } else if (label.website && label.website !== l.website && WRONG_SEED_WEBSITES.has(label.website)) {
+      [label] = await db
+        .update(labels)
+        .set({ website: l.website })
+        .where(eq(labels.id, label.id))
+        .returning();
+      fixedWebsites++;
     }
 
     for (const line of l.lines) {
@@ -124,7 +139,9 @@ async function main() {
     }
   }
 
-  console.log(`Seed complete: ${addedLabels} labels, ${addedLines} lines added.`);
+  console.log(
+    `Seed complete: ${addedLabels} labels, ${addedLines} lines added; ${fixedWebsites} label websites corrected.`,
+  );
 }
 
 main().catch((err) => {

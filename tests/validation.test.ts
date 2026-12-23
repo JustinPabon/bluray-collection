@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { copyFieldsSchema, formValues, parseForm, releaseFormSchema } from "@/lib/validation";
+import { copyFieldsSchema, formValues, labelFormSchema, parseForm, releaseFormSchema } from "@/lib/validation";
 
 function fd(entries: Record<string, string>) {
   const f = new FormData();
@@ -77,6 +77,21 @@ describe("copyFieldsSchema", () => {
   it("rejects a negative price", () => {
     const r = parseForm(copyFieldsSchema, fd({ pricePaid: "-5" }));
     expect(!r.ok && r.errors.pricePaid).toBeDefined();
+  });
+});
+
+describe("labelFormSchema", () => {
+  it("accepts http(s) websites and treats blank as none", () => {
+    expect(parseForm(labelFormSchema, fd({ name: "Arrow", website: "https://www.arrowfilms.com" })).ok).toBe(true);
+    const blank = parseForm(labelFormSchema, fd({ name: "Arrow", website: "  " }));
+    expect(blank.ok && blank.data.website).toBeUndefined();
+  });
+
+  it("rejects non-web URLs, since the website is rendered as a link", () => {
+    for (const website of ["javascript:alert(1)", "ftp://example.com", "data:text/html,hi"]) {
+      const r = parseForm(labelFormSchema, fd({ name: "Arrow", website }));
+      expect(r.ok ? null : r.errors.website).toBe("Must be an http(s) URL");
+    }
   });
 });
 

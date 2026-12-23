@@ -14,6 +14,13 @@ test("validation errors keep what was typed", async ({ page }) => {
   await expect(page.getByLabel("Release title")).toHaveValue("Half-filled form");
 });
 
+test("label websites are links that open in a new tab", async ({ page }) => {
+  await page.goto("/labels");
+  const link = page.getByRole("link", { name: "criterion.com" });
+  await expect(link).toHaveAttribute("href", "https://www.criterion.com");
+  await expect(link).toHaveAttribute("target", "_blank");
+});
+
 test("add a release with a copy, find it, then delete it", async ({ page }) => {
   await page.goto("/releases/new");
 
@@ -49,6 +56,20 @@ test("add a release with a copy, find it, then delete it", async ({ page }) => {
   await page.getByRole("button", { name: "Add copy" }).click();
   await expect(page.getByRole("heading", { name: "My copies (2)" })).toBeVisible();
 
+  // Edit the first copy in place
+  await page.getByRole("button", { name: "Edit this copy" }).first().click();
+  const editForm = page.locator("form").filter({ has: page.getByRole("button", { name: "Save copy" }) });
+  await expect(editForm.getByLabel("Price paid")).toHaveValue("39.99");
+  await editForm.getByLabel("Price paid").fill("29.99");
+  await editForm.getByLabel("Tags (comma-separated)").fill("giallo, rewatch");
+  await editForm.getByLabel("Has slipcover").uncheck();
+  await editForm.getByRole("button", { name: "Save copy" }).click();
+  await expect(editForm).toHaveCount(0);
+  await expect(page.getByText("$29.99")).toBeVisible();
+  await expect(page.getByRole("link", { name: "#rewatch" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "#horror" })).toHaveCount(0);
+  await expect(page.getByText("slipcover", { exact: true })).toHaveCount(0);
+
   await page.getByLabel("Description").fill("Audio commentary by a film historian");
   await page.getByRole("button", { name: "Add", exact: true }).click();
   await expect(page.getByText("Audio commentary by a film historian")).toBeVisible();
@@ -65,6 +86,12 @@ test("add a release with a copy, find it, then delete it", async ({ page }) => {
   // Edit, then delete
   await page.goto("/");
   await page.getByRole("link", { name: /Suspiria/ }).click();
+  await page.getByRole("link", { name: "Edit" }).click();
+  await page.getByLabel("Release title").fill("Discarded title");
+  await page.getByRole("link", { name: "Cancel" }).click();
+  await expect(page).toHaveURL(/\/releases\/\d+$/);
+  await expect(page.getByRole("heading", { name: "Suspiria", level: 1 })).toBeVisible();
+
   await page.getByRole("link", { name: "Edit" }).click();
   await page.getByLabel("Release title").fill("Suspiria (4K Limited)");
   await page.getByRole("button", { name: "Save changes" }).click();

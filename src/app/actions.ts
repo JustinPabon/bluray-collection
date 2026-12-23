@@ -97,35 +97,38 @@ async function upsertFilms(tx: Tx, details: FilmDetails[]): Promise<number[]> {
   return [...new Set(ids)];
 }
 
+/** Copy columns from validated form fields. Blank fields become null so an edit can clear them. */
+function copyValues(c: CopyFields) {
+  return {
+    acquiredOn: c.acquiredOn ?? null,
+    pricePaid: c.pricePaid ?? null,
+    store: c.store ?? null,
+    condition: c.condition ?? null,
+    hasSlipcover: c.hasSlipcover,
+    isSealed: c.isSealed,
+    location: c.location ?? null,
+    notes: c.notes ?? null,
+  };
+}
+
+/** Replace a copy's tags with `names`, creating any tags that don't exist yet. */
+async function setCopyTags(tx: Tx, copyId: number, names: string[]) {
+  await tx.delete(copyTags).where(eq(copyTags.copyId, copyId));
+  if (!names.length) return;
+  await tx
+    .insert(tags)
+    .values(names.map((name) => ({ name })))
+    .onConflictDoNothing();
+  const tagRows = await tx.select({ id: tags.id }).from(tags).where(inArray(tags.name, names));
+  await tx.insert(copyTags).values(tagRows.map((t) => ({ copyId, tagId: t.id })));
+}
+
 async function insertCopy(tx: Tx, releaseId: number, c: CopyFields) {
   const [copy] = await tx
     .insert(copies)
-    .values({
-      releaseId,
-      acquiredOn: c.acquiredOn,
-      pricePaid: c.pricePaid,
-      store: c.store,
-      condition: c.condition,
-      hasSlipcover: c.hasSlipcover,
-      isSealed: c.isSealed,
-      location: c.location,
-      notes: c.notes,
-    })
+    .values({ releaseId, ...copyValues(c) })
     .returning({ id: copies.id });
-
-  if (c.tags.length) {
-    await tx
-      .insert(tags)
-      .values(c.tags.map((name) => ({ name })))
-      .onConflictDoNothing();
-    const tagRows = await tx
-      .select({ id: tags.id })
-      .from(tags)
-      .where(inArray(tags.name, c.tags));
-    await tx
-      .insert(copyTags)
-      .values(tagRows.map((t) => ({ copyId: copy.id, tagId: t.id })));
-  }
+  await setCopyTags(tx, copy.id, c.tags);
 }
 
 export async function saveRelease(_prev: FormState, formData: FormData): Promise<FormState> {
@@ -206,6 +209,37 @@ export async function addCopy(releaseId: number, _prev: FormState, formData: For
   await db.transaction((tx) => insertCopy(tx, releaseId, parsed.data));
   revalidatePath(`/releases/${releaseId}`);
   return { errors: {}, message: "Copy added." };
+}
+
+export async function updateCopy(
+  copyId: number,
+  releaseId: number,
+  _prev: FormState,
+  formData: FormData,
+): Promise<FormState> {
+  const parsed = parseForm(copyFieldsSchema, formData);
+  if (!parsed.ok) return { errors: parsed.errors, values: formValues(formData) };
+  try {
+    await db.transaction(async (tx) => {
+      const updated = await tx
+        .update(copies)
+        .set(copyValues(parsed.data))
+        .where(and(eq(copies.id, copyId), eq(copies.releaseId, releaseId)))
+        .returning({ id: copies.id });
+      if (!updated.length) throw new Error("Copy not found");
+      await setCopyTags(tx, copyId, parsed.data.tags);
+    });
+  } catch (err) {
+    console.error(err);
+    return {
+      errors: {},
+      message: "Couldn't save the copy. Check the server log for details.",
+      values: formValues(formData),
+    };
+  }
+  revalidatePath(`/releases/${releaseId}`);
+  revalidatePath("/");
+  return { errors: {}, message: "Copy saved." };
 }
 
 export async function deleteCopy(copyId: number, releaseId: number) {

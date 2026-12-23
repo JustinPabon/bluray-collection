@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useActionState, useState } from "react";
 import { saveRelease } from "@/app/actions";
 import { EDITION_TYPES, FORMATS, REGIONS, type Release } from "@/db/schema";
@@ -201,6 +202,10 @@ export function ReleaseForm({ labels, release, films = [], prefill }: Props) {
 
       <div className="flex items-center gap-4">
         <SubmitButton>{editing ? "Save changes" : "Add release"}</SubmitButton>
+        {/* Leaving the page discards whatever was typed; nothing is saved until submit. */}
+        <Link href={release ? `/releases/${release.id}` : "/"} className="btn">
+          Cancel
+        </Link>
         <FormMessage message={state.message} isError />
         {Object.keys(errors).length > 0 && <FormMessage message="Fix the highlighted fields." isError />}
       </div>

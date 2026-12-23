@@ -12,12 +12,35 @@ npm run db:seed              # adds common boutique labels and lines (safe to re
 npm run dev                  # http://localhost:3000
 ```
 
+## Scanning barcodes
+
+Open **Scan** (`/scan`) and point the camera at the barcode on the back of the case, or type the digits. Shelf looks the code up in this order:
+
+1. **Your collection**: a release already saved with that UPC. Done instantly.
+2. **The lookup cache** (`barcode_lookups` table): earlier UPCitemdb answers. Hits are kept for good; misses are retried after 30 days.
+3. **UPCitemdb**: a public retail database. Its answer is cached. Shelf guesses the film title, year, format, edition and label from the listing; check them, because retail listings are often wrong about boutique details.
+4. **Manual entry**: the add-release form, prefilled with the code.
+
+Boutique releases are often missing from UPCitemdb. Either way you can **add it as a new release** or **attach the code to a release you added by hand**. Both store the UPC on the release, so the next scan is step 1.
+
+UPCitemdb's free trial allows about 100 lookups a day with no key. Set `UPCITEMDB_USER_KEY` for a paid plan, or `UPCITEMDB_DISABLED=1` to skip it.
+
+### Using your phone
+
+Browsers only allow the camera over HTTPS (or on `localhost`), so a phone needs an HTTPS URL for your computer.
+
+- **Tailscale (recommended)**: install Tailscale on the computer and the phone, run `npm run dev`, then `tailscale serve 3000`. Open the `https://<machine>.<tailnet>.ts.net` URL it prints. Add that hostname to `ALLOWED_DEV_ORIGINS` in `.env.local`, since `next dev` blocks other hostnames.
+- **Self-signed**: `npm run dev:https` serves `https://localhost:3000` with a certificate from mkcert. A phone won't trust it unless you install mkcert's root CA on the phone. Open `https://<your-LAN-IP>:3000` and add that IP to `ALLOWED_DEV_ORIGINS`.
+
+Shelf is a PWA: on the phone, use **Add to Home Screen** for an app icon with a Scan shortcut.
+
 ## Scripts
 
 | Script | What it does |
 | --- | --- |
 | `npm run dev` / `build` / `start` | Next.js dev server / production build / serve the build |
-| `npm test` | Unit tests (Vitest): validation, TMDB parsing, filters |
+| `npm run dev:https` | Dev server over HTTPS with a self-signed certificate |
+| `npm test` | Unit tests (Vitest): validation, TMDB parsing, filters, UPC lookup |
 | `npm run test:e2e` | Builds, then runs Playwright against a throwaway `data/e2e.db` |
 | `npm run typecheck` / `lint` | `tsc` and ESLint |
 | `npm run db:generate` | Create a migration after editing `src/db/schema.ts` |
@@ -30,6 +53,8 @@ npm run dev                  # http://localhost:3000
 - `src/app/actions.ts`: server actions for every write.
 - `src/lib/validation.ts`: zod schemas for every form.
 - `src/lib/tmdb.ts` + `src/app/api/tmdb/search`: TMDB client and a proxy, so the key stays server-side.
+- `src/lib/upc.ts`: UPC normalization, the UPCitemdb client, title guessing and the lookup order (no database access, so it's unit-tested with fakes). `src/lib/barcodes.ts` wires it to the database; `src/app/api/barcodes/` serves it to the scan page.
+- `src/components/barcode-scanner.tsx`: camera scanning with `@zxing/browser`, loaded only on the scan page.
 
 ## Notes
 

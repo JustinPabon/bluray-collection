@@ -1,4 +1,4 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import Link from "next/link";
 import "./globals.css";
@@ -16,6 +16,14 @@ const geistMono = Geist_Mono({
 export const metadata: Metadata = {
   title: "Shelf: Blu-ray Collection",
   description: "A collection manager for boutique Blu-ray releases",
+  appleWebApp: { capable: true, title: "Shelf", statusBarStyle: "default" },
+};
+
+export const viewport: Viewport = {
+  themeColor: [
+    { media: "(prefers-color-scheme: light)", color: "#ffffff" },
+    { media: "(prefers-color-scheme: dark)", color: "#1c1917" },
+  ],
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
@@ -26,7 +34,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
     >
       <body className="flex min-h-full flex-col font-sans">
         <header className="border-b border-border bg-surface">
-          <nav className="mx-auto flex max-w-6xl items-center gap-6 px-4 py-3 text-sm">
+          <nav className="mx-auto flex max-w-6xl items-center gap-4 px-4 py-3 text-sm sm:gap-6">
             <Link href="/" className="text-base font-semibold tracking-tight">
               Shelf
             </Link>
@@ -36,8 +44,11 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
             <Link href="/labels" className="text-muted hover:text-foreground">
               Labels
             </Link>
-            <Link href="/releases/new" className="btn btn-primary ml-auto">
-              + Add release
+            <Link href="/scan" className="btn ml-auto">
+              Scan
+            </Link>
+            <Link href="/releases/new" className="btn btn-primary">
+              + Add<span className="hidden sm:inline">&nbsp;release</span>
             </Link>
           </nav>
         </header>

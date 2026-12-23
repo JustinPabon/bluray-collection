@@ -11,12 +11,21 @@ type SearchState =
   | { status: "error"; message: string };
 
 /** Pick one or more films for a release. Serializes the selection into a hidden `films` input. */
-export function FilmPicker({ initial, error }: { initial: FilmInput[]; error?: string }) {
+export function FilmPicker({
+  initial,
+  error,
+  suggestion,
+}: {
+  initial: FilmInput[];
+  error?: string;
+  /** A title (and year) guessed from a scanned barcode: starts the search and fills the manual fields. */
+  suggestion?: { title: string; year: number | null };
+}) {
   const [selected, setSelected] = useState<FilmInput[]>(initial);
-  const [query, setQuery] = useState("");
+  const [query, setQuery] = useState(initial.length ? "" : (suggestion?.title ?? ""));
   const [search, setSearch] = useState<SearchState>({ status: "idle" });
-  const [manualTitle, setManualTitle] = useState("");
-  const [manualYear, setManualYear] = useState("");
+  const [manualTitle, setManualTitle] = useState(suggestion?.title ?? "");
+  const [manualYear, setManualYear] = useState(suggestion?.year ? String(suggestion.year) : "");
   const requestId = useRef(0);
 
   useEffect(() => {

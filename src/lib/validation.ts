@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { CONDITIONS, EDITION_TYPES, FEATURE_KINDS, FORMATS, REGIONS } from "@/db/schema";
+import { normalizeUpc } from "./upc";
 
 /** Trim strings and turn empty form fields into undefined. */
 const blank = (v: unknown) => {
@@ -75,7 +76,8 @@ export const releaseFormSchema = z
     editionType: z.enum(EDITION_TYPES),
     limitedQty: optPositiveInt,
     upc: z.preprocess(
-      (v) => (typeof v === "string" ? blank(v.replace(/[\s-]/g, "")) : v),
+      // Store the canonical spelling (a 13-digit EAN with a leading 0 becomes the 12-digit UPC-A).
+      (v) => (typeof v === "string" ? blank(normalizeUpc(v) ?? v.replace(/[\s-]/g, "")) : v),
       z.string().regex(/^\d{8,14}$/, "UPC/EAN should be 8–14 digits").optional(),
     ),
     transferNotes: optText(2000),

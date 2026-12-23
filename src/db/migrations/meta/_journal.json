@@ -8,6 +8,13 @@
       "when": 1797545833024,
       "tag": "0000_init",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "6",
+      "when": 1797983559805,
+      "tag": "0001_barcode_lookups",
+      "breakpoints": true
     }
   ]
 }

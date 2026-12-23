@@ -14,6 +14,17 @@ type Props = {
   /** Present when editing an existing release. */
   release?: Release;
   films?: FilmInput[];
+  /** Defaults for a new release, e.g. guessed from a scanned barcode. */
+  prefill?: ReleasePrefill;
+};
+
+export type ReleasePrefill = {
+  upc?: string;
+  title?: string;
+  year?: number | null;
+  lineId?: number;
+  format?: string;
+  editionType?: string;
 };
 
 function filmsFromValues(json: string | undefined): FilmInput[] | null {
@@ -26,7 +37,15 @@ function filmsFromValues(json: string | undefined): FilmInput[] | null {
   }
 }
 
-export function ReleaseForm({ labels, release, films = [] }: Props) {
+export function ReleaseForm({ labels, release, films = [], prefill }: Props) {
+  // Field defaults: the release being edited, else the prefill.
+  const defaults: Partial<Release> = release ?? {
+    upc: prefill?.upc,
+    title: prefill?.title,
+    lineId: prefill?.lineId,
+    format: FORMATS.find((f) => f === prefill?.format),
+    editionType: EDITION_TYPES.find((e) => e === prefill?.editionType),
+  };
   const [state, formAction] = useActionState<FormState, FormData>(saveRelease, { errors: {} });
   const editing = Boolean(release);
   const errors = state.errors;
@@ -37,7 +56,7 @@ export function ReleaseForm({ labels, release, films = [] }: Props) {
 
   const [own, setOwn] = useState(!editing);
   const spineLineIds = new Set(labels.flatMap((l) => l.lines.filter((ln) => ln.hasSpineNumbers).map((ln) => ln.id)));
-  const [lineId, setLineId] = useState(v("lineId", release?.lineId));
+  const [lineId, setLineId] = useState(v("lineId", defaults.lineId));
 
   return (
     // key: remount after each failed submit so defaultValues pick up the echoed values
@@ -46,7 +65,11 @@ export function ReleaseForm({ labels, release, films = [] }: Props) {
 
       <section className="space-y-4">
         <h2 className="text-lg font-semibold">Films</h2>
-        <FilmPicker initial={filmsFromValues(state.values?.films) ?? films} error={errors.films} />
+        <FilmPicker
+          initial={filmsFromValues(state.values?.films) ?? films}
+          error={errors.films}
+          suggestion={prefill?.title ? { title: prefill.title, year: prefill.year ?? null } : undefined}
+        />
       </section>
 
       <section className="space-y-4">
@@ -79,7 +102,7 @@ export function ReleaseForm({ labels, release, films = [] }: Props) {
               id="spineNumber"
               name="spineNumber"
               inputMode="numeric"
-              defaultValue={v("spineNumber", release?.spineNumber)}
+              defaultValue={v("spineNumber", defaults.spineNumber)}
               placeholder={spineLineIds.has(Number(lineId)) ? "e.g. 1043" : "n/a for this line"}
               className="input"
             />
@@ -89,7 +112,7 @@ export function ReleaseForm({ labels, release, films = [] }: Props) {
               id="releaseDate"
               name="releaseDate"
               type="date"
-              defaultValue={v("releaseDate", release?.releaseDate)}
+              defaultValue={v("releaseDate", defaults.releaseDate)}
               className="input"
             />
           </Field>
@@ -97,20 +120,20 @@ export function ReleaseForm({ labels, release, films = [] }: Props) {
             <input
               id="title"
               name="title"
-              defaultValue={v("title", release?.title)}
+              defaultValue={v("title", defaults.title)}
               placeholder="Usually the film title, or the box set name"
               className="input"
             />
           </Field>
           <Field label="Format" name="format" errors={errors}>
-            <select id="format" name="format" defaultValue={v("format", release?.format ?? "BD")} className="input">
+            <select id="format" name="format" defaultValue={v("format", defaults.format ?? "BD")} className="input">
               {FORMATS.map((f) => (
                 <option key={f}>{f}</option>
               ))}
             </select>
           </Field>
           <Field label="Region" name="region" errors={errors}>
-            <select id="region" name="region" defaultValue={v("region", release?.region)} className="input">
+            <select id="region" name="region" defaultValue={v("region", defaults.region)} className="input">
               <option value="">—</option>
               {REGIONS.map((r) => (
                 <option key={r} value={r}>
@@ -123,7 +146,7 @@ export function ReleaseForm({ labels, release, films = [] }: Props) {
             <select
               id="editionType"
               name="editionType"
-              defaultValue={v("editionType", release?.editionType ?? "standard")}
+              defaultValue={v("editionType", defaults.editionType ?? "standard")}
               className="input"
             >
               {EDITION_TYPES.map((e) => (
@@ -136,23 +159,23 @@ export function ReleaseForm({ labels, release, films = [] }: Props) {
               id="limitedQty"
               name="limitedQty"
               inputMode="numeric"
-              defaultValue={v("limitedQty", release?.limitedQty)}
+              defaultValue={v("limitedQty", defaults.limitedQty)}
               placeholder="e.g. 3000"
               className="input"
             />
           </Field>
           <Field label="UPC / EAN" name="upc" errors={errors}>
-            <input id="upc" name="upc" inputMode="numeric" defaultValue={v("upc", release?.upc)} className="input" />
+            <input id="upc" name="upc" inputMode="numeric" defaultValue={v("upc", defaults.upc)} className="input" />
           </Field>
           <div className="flex items-end pb-2">
-            <Checkbox name="isOop" label="Out of print" defaultChecked={checked("isOop", release?.isOop ?? false)} />
+            <Checkbox name="isOop" label="Out of print" defaultChecked={checked("isOop", defaults.isOop ?? false)} />
           </div>
           <Field label="Transfer notes" name="transferNotes" errors={errors} className="sm:col-span-2 lg:col-span-4">
             <textarea
               id="transferNotes"
               name="transferNotes"
               rows={2}
-              defaultValue={v("transferNotes", release?.transferNotes)}
+              defaultValue={v("transferNotes", defaults.transferNotes)}
               placeholder="e.g. New 4K restoration from the original camera negative"
               className="input"
             />

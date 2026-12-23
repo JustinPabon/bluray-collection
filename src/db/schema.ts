@@ -204,6 +204,21 @@ export const watches = sqliteTable("watches", {
   notes: text("notes"),
 });
 
+/**
+ * Remote UPC lookups (UPCitemdb), hits and misses, so a re-scan doesn't spend the free tier's daily quota.
+ * A barcode you confirm is stored on releases.upc instead; that is checked first and needs no cache.
+ */
+export const barcodeLookups = sqliteTable("barcode_lookups", {
+  upc: text("upc").primaryKey(),
+  source: text("source").notNull(),
+  found: integer("found", { mode: "boolean" }).notNull(),
+  title: text("title"),
+  brand: text("brand"),
+  fetchedAt: text("fetched_at")
+    .notNull()
+    .default(sql`(CURRENT_TIMESTAMP)`),
+});
+
 export type Film = typeof films.$inferSelect;
 export type Label = typeof labels.$inferSelect;
 export type Line = typeof lines.$inferSelect;

@@ -158,7 +158,8 @@ function CopiesSection({ detail }: { detail: ReleaseDetail }) {
       )}
       <details className="card p-3" open={copies.length === 0}>
         <summary className="cursor-pointer text-sm font-medium">Add a copy</summary>
-        <div className="pt-4">
+        {/* Linked from the scan page; browsers open a closed <details> to reveal a fragment target inside it. */}
+        <div id="add-copy" className="scroll-mt-4 pt-4">
           <AddCopyForm releaseId={release.id} />
         </div>
       </details>

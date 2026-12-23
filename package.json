@@ -4,6 +4,7 @@
   "private": true,
   "scripts": {
     "dev": "next dev",
+    "dev:https": "next dev --experimental-https",
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
@@ -13,11 +14,13 @@
     "db:seed": "tsx src/db/seed.ts",
     "db:studio": "drizzle-kit studio",
     "typecheck": "next typegen && tsc --noEmit",
-    "e2e:server": "node scripts/e2e-reset.mjs && cross-env DATABASE_URL=file:data/e2e.db drizzle-kit migrate && cross-env DATABASE_URL=file:data/e2e.db tsx src/db/seed.ts && cross-env DATABASE_URL=file:data/e2e.db TMDB_API_KEY= next start -p 3100",
+    "e2e:server": "node scripts/e2e-reset.mjs && cross-env DATABASE_URL=file:data/e2e.db drizzle-kit migrate && cross-env DATABASE_URL=file:data/e2e.db tsx src/db/seed.ts && cross-env DATABASE_URL=file:data/e2e.db TMDB_API_KEY= UPCITEMDB_DISABLED=1 next start -p 3100",
     "test:e2e": "next build && playwright test"
   },
   "dependencies": {
     "@libsql/client": "^0.18.0",
+    "@zxing/browser": "^0.2.1",
+    "@zxing/library": "^0.23.0",
     "drizzle-orm": "^0.45.4",
     "next": "16.5.3",
     "react": "19.3.1",

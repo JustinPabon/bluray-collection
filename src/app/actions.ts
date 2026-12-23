@@ -18,6 +18,7 @@ import {
   tags,
 } from "@/db/schema";
 import { getMovieDetails, isTmdbConfigured, type FilmDetails } from "@/lib/tmdb";
+import { normalizeUpc } from "@/lib/upc";
 import {
   copyFieldsSchema,
   featureFormSchema,
@@ -250,6 +251,20 @@ export async function createLine(_prev: FormState, formData: FormData): Promise<
   await db.insert(lines).values(parsed.data);
   revalidatePath("/labels");
   return { errors: {}, message: `Added ${parsed.data.name}.` };
+}
+
+/** Confirm a scan: store the code on a release so the next scan of it resolves locally. */
+export async function assignUpc(releaseId: number, rawUpc: string) {
+  const upc = normalizeUpc(rawUpc);
+  if (!upc) throw new Error("Not a valid UPC/EAN");
+  const updated = await db
+    .update(releases)
+    .set({ upc })
+    .where(eq(releases.id, releaseId))
+    .returning({ id: releases.id });
+  if (!updated.length) throw new Error("Release not found");
+  revalidatePath("/");
+  redirect(`/releases/${releaseId}`);
 }
 
 export async function setLineSpines(lineId: number, hasSpineNumbers: boolean) {

@@ -39,6 +39,11 @@ describe("releaseFormSchema", () => {
     expect(r.ok && r.data).toMatchObject({ spineNumber: 1043, limitedQty: 3000, isOop: true, own: true, upc: "715515123456" });
   });
 
+  it("stores an EAN-13 with a leading zero as the 12-digit UPC-A", () => {
+    const r = parseForm(releaseFormSchema, fd({ ...validRelease, upc: "0715515123456" }));
+    expect(r.ok && r.data.upc).toBe("715515123456");
+  });
+
   it("reports field errors", () => {
     const r = parseForm(
       releaseFormSchema,

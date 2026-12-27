@@ -6,14 +6,13 @@ import { buildSpineGrid, compressRanges, SPINE_GRID_LIMIT, type SpineCell, type 
 
 export const metadata: Metadata = { title: "Spines · Shelf" };
 
-export default function SpinesPage() {
+export default function SpinesPage(props: PageProps<"/spines">) {
   return (
     <div className="space-y-6">
       <div className="space-y-1">
         <h1 className="text-2xl font-semibold tracking-tight">Spine tracker</h1>
         <p className="max-w-2xl text-sm text-muted">
-          Every spine-numbered line, from #1 to the highest spine you&apos;ve entered. Toggle which lines are numbered
-          on the{" "}
+          The spines you&apos;ve entered for each numbered line. Choose which lines are numbered on the{" "}
           <Link href="/labels" className="underline">
             Labels
           </Link>{" "}
@@ -21,11 +20,14 @@ export default function SpinesPage() {
         </p>
       </div>
       <Suspense fallback={<p className="text-sm text-muted">Loading spines…</p>}>
-        <Spines />
+        <Spines searchParams={props.searchParams} />
       </Suspense>
     </div>
   );
 }
+
+/** "entered" (default) shows only spines with a release; "all" shows every number from #1, gaps included. */
+type SpineView = "entered" | "all";
 
 const STATUS_TEXT: Record<SpineStatus, string> = {
   owned: "owned",
@@ -42,7 +44,8 @@ const CELL_CLASS: Record<SpineStatus, string> = {
   missing: "border border-dashed border-border text-muted/70 hover:border-muted hover:text-foreground",
 };
 
-async function Spines() {
+async function Spines({ searchParams }: Pick<PageProps<"/spines">, "searchParams">) {
+  const view: SpineView = (await searchParams).view === "all" ? "all" : "entered";
   const lineData = await getSpineLines();
   const withReleases = lineData.filter((l) => l.releases.length > 0);
   const empty = lineData.filter((l) => l.releases.length === 0);
@@ -61,7 +64,18 @@ async function Spines() {
 
   return (
     <div className="space-y-6">
-      <Legend />
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <Legend view={view} />
+        <nav aria-label="Spines to show" className="flex items-center gap-2 text-sm">
+          <span className="text-muted">Show</span>
+          <Link href="/spines" aria-current={view === "entered" ? "page" : undefined} className={`btn ${view === "entered" ? "btn-primary" : ""}`}>
+            Entered spines
+          </Link>
+          <Link href="/spines?view=all" aria-current={view === "all" ? "page" : undefined} className={`btn ${view === "all" ? "btn-primary" : ""}`}>
+            Every number
+          </Link>
+        </nav>
+      </div>
 
       {withReleases.length === 0 && (
         <p className="card p-6 text-sm text-muted">
@@ -72,6 +86,7 @@ async function Spines() {
       {withReleases.map(({ line, labelName, releases }) => {
         const grid = buildSpineGrid(releases);
         const highest = grid.cells.length;
+        const shown = view === "all" ? grid.cells : grid.cells.filter((c) => c.status !== "missing");
         const pct = highest ? Math.round((grid.ownedCount / highest) * 100) : 0;
         return (
           <section key={line.id} id={`line-${line.id}`} className="card scroll-mt-4 space-y-3 p-4">
@@ -81,13 +96,15 @@ async function Spines() {
                 {labelName !== line.name && <span className="ml-2 text-sm font-normal text-muted">{labelName}</span>}
               </h2>
               <span className="text-sm text-muted">
-                {grid.ownedCount} of {highest} owned · {pct}%
+                {view === "all"
+                  ? `${grid.ownedCount} of ${highest} owned · ${pct}%`
+                  : `${grid.ownedCount} owned of ${shown.length} entered`}
               </span>
             </header>
 
-            {highest > 0 && (
+            {shown.length > 0 && (
               <ol className="grid grid-cols-[repeat(auto-fill,minmax(2.75rem,1fr))] gap-1" aria-label={`${line.name} spines`}>
-                {grid.cells.map((cell) => (
+                {shown.map((cell) => (
                   <li key={cell.spine}>
                     <Cell cell={cell} lineId={line.id} />
                   </li>
@@ -142,6 +159,7 @@ function Cell({ cell, lineId }: { cell: SpineCell; lineId: number }) {
       title={label}
       aria-label={label}
       data-status={cell.status}
+      data-spine={cell.spine}
       className={`flex h-9 items-center justify-center rounded font-mono text-xs transition ${CELL_CLASS[cell.status]}`}
     >
       {cell.status === "wishlisted" && <span aria-hidden>★</span>}
@@ -150,8 +168,8 @@ function Cell({ cell, lineId }: { cell: SpineCell; lineId: number }) {
   );
 }
 
-function Legend() {
-  const items: SpineStatus[] = ["owned", "wishlisted", "unowned", "missing"];
+function Legend({ view }: { view: SpineView }) {
+  const items: SpineStatus[] = ["owned", "wishlisted", "unowned", ...(view === "all" ? ["missing" as const] : [])];
   return (
     <ul className="flex flex-wrap gap-x-5 gap-y-2 text-xs text-muted" aria-label="Legend">
       {items.map((s) => (

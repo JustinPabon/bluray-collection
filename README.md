@@ -15,7 +15,7 @@ npm run dev                  # http://localhost:3000
 ## Collector views
 
 - **Shelf view** (`/shelf`): covers of everything you own, grouped by label and spine (the default), by director, or by decade.
-- **Spines** (`/spines`): a grid for each spine-numbered line, from #1 to the highest spine you've entered. Each cell is *owned*, *wishlisted*, *in the catalog but not owned*, or *not entered yet*; a gap you haven't entered links to the add form with the line and spine filled in. Several releases can share a spine (a 4K reissue usually keeps it): the spine counts as owned if any of them is. Mark which lines are numbered on the Labels page.
+- **Spines** (`/spines`): the spines you've entered for each numbered line, each *owned*, *wishlisted* or *in the catalog but not owned*, plus a list of gaps. **Every number** shows the full run from #1, where a spine you haven't entered links to the add form with the line and spine filled in. Several releases can share a spine (a 4K reissue usually keeps it): the spine counts as owned if any of them is. Mark which lines are numbered on the Labels page.
 - **Stats** (`/stats`): copies, distinct films, total and average spend, acquisitions per month (by acquired date), and copies per label, format and edition. The charts are server-rendered and need no JavaScript; each has a table view.
 
 ## Scanning barcodes

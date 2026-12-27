@@ -170,6 +170,22 @@ export async function getAllTags() {
   return db.select().from(tags).orderBy(asc(tags.name));
 }
 
+/**
+ * Tag names for the tags input's suggestions, most-used first. Only tags still on at least one copy,
+ * so a tag that was a typo and has since been corrected isn't offered again.
+ */
+export async function getTagSuggestions(): Promise<string[]> {
+  await connection();
+  const uses = sql<number>`count(${copyTags.copyId})`;
+  const rows = await db
+    .select({ name: tags.name })
+    .from(tags)
+    .innerJoin(copyTags, eq(copyTags.tagId, tags.id))
+    .groupBy(tags.id)
+    .orderBy(desc(uses), asc(tags.name));
+  return rows.map((r) => r.name);
+}
+
 /** A release is wishlisted if it is on the wishlist itself, or one of its films is ("any edition will do"). */
 const isWishlisted = sql<number>`exists (
   select 1 from ${wishlist}

@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useActionState, useState } from "react";
+import { useActionState, useLayoutEffect, useRef, useState } from "react";
 import { saveRelease } from "@/app/actions";
 import { EDITION_TYPES, FORMATS, REGIONS, type Release } from "@/db/schema";
 import type { LabelWithLines } from "@/lib/queries";
@@ -17,6 +17,8 @@ type Props = {
   films?: FilmInput[];
   /** Defaults for a new release, e.g. guessed from a scanned barcode. */
   prefill?: ReleasePrefill;
+  /** Tags already in use, offered as suggestions in the copy fields. */
+  knownTags?: string[];
 };
 
 export type ReleasePrefill = {
@@ -39,7 +41,47 @@ function filmsFromValues(json: string | undefined): FilmInput[] | null {
   }
 }
 
-export function ReleaseForm({ labels, release, films = [], prefill }: Props) {
+/**
+ * Next keeps recently visited pages mounted but hidden (Cache Components preserves UI state with React's
+ * <Activity>), so without this a saved or cancelled form would come back with its old values, including a title
+ * prefilled from an earlier scan. The form gets a fresh instance:
+ * - when the page is hidden after a save went through or Cancel was clicked; and
+ * - whenever the prefill changes (e.g. /releases/new?upc=… then plain /releases/new), which only changes searchParams.
+ * A draft you merely navigate away from mid-way is still kept.
+ */
+export function ReleaseForm(props: Props) {
+  const [generation, setGeneration] = useState(0);
+  const resetOnHide = useRef(false);
+
+  useLayoutEffect(
+    () => () => {
+      if (resetOnHide.current) {
+        resetOnHide.current = false;
+        setGeneration((g) => g + 1);
+      }
+    },
+    [],
+  );
+
+  return (
+    <ReleaseFormInner
+      key={`${generation}:${JSON.stringify(props.prefill ?? null)}`}
+      {...props}
+      setResetOnHide={(on) => {
+        resetOnHide.current = on;
+      }}
+    />
+  );
+}
+
+function ReleaseFormInner({
+  labels,
+  release,
+  films = [],
+  prefill,
+  knownTags,
+  setResetOnHide,
+}: Props & { setResetOnHide: (on: boolean) => void }) {
   // Field defaults: the release being edited, else the prefill.
   const defaults: Partial<Release> = release ?? {
     upc: prefill?.upc,
@@ -49,7 +91,13 @@ export function ReleaseForm({ labels, release, films = [], prefill }: Props) {
     format: FORMATS.find((f) => f === prefill?.format),
     editionType: EDITION_TYPES.find((e) => e === prefill?.editionType),
   };
-  const [state, formAction] = useActionState<FormState, FormData>(saveRelease, { errors: {} });
+  const [state, formAction] = useActionState<FormState, FormData>(async (prev, formData) => {
+    // A successful save redirects (the await throws), leaving the flag set; a failed one returns errors to fix.
+    setResetOnHide(true);
+    const result = await saveRelease(prev, formData);
+    setResetOnHide(false);
+    return result;
+  }, { errors: {} });
   const editing = Boolean(release);
   const errors = state.errors;
 
@@ -198,14 +246,14 @@ export function ReleaseForm({ labels, release, films = [], prefill }: Props) {
             />
             I own a copy
           </label>
-          {own && <CopyFields errors={errors} values={state.values} />}
+          {own && <CopyFields errors={errors} values={state.values} knownTags={knownTags} />}
         </section>
       )}
 
       <div className="flex items-center gap-4">
         <SubmitButton>{editing ? "Save changes" : "Add release"}</SubmitButton>
-        {/* Leaving the page discards whatever was typed; nothing is saved until submit. */}
-        <Link href={release ? `/releases/${release.id}` : "/"} className="btn">
+        {/* Cancel discards whatever was typed; nothing is saved until submit. */}
+        <Link href={release ? `/releases/${release.id}` : "/"} className="btn" onClick={() => setResetOnHide(true)}>
           Cancel
         </Link>
         <FormMessage message={state.message} isError />

@@ -5,7 +5,7 @@ import { deleteCopy, deleteFeature, deleteRelease } from "@/app/actions";
 import { ConfirmButton } from "@/components/form";
 import { AddCopyForm, AddFeatureForm, EditCopyForm } from "@/components/release-subforms";
 import { parseId } from "@/lib/ids";
-import { getRelease, type ReleaseDetail } from "@/lib/queries";
+import { getRelease, getTagSuggestions, type ReleaseDetail } from "@/lib/queries";
 
 export default function ReleasePage(props: PageProps<"/releases/[id]">) {
   return (
@@ -18,7 +18,7 @@ export default function ReleasePage(props: PageProps<"/releases/[id]">) {
 async function Release({ params }: Pick<PageProps<"/releases/[id]">, "params">) {
   const id = parseId((await params).id);
   if (!id) notFound();
-  const detail = await getRelease(id);
+  const [detail, knownTags] = await Promise.all([getRelease(id), getTagSuggestions()]);
   if (!detail) notFound();
 
   const { release, line, label, films } = detail;
@@ -88,7 +88,7 @@ async function Release({ params }: Pick<PageProps<"/releases/[id]">, "params">) 
       </div>
 
       <FilmsSection films={films} />
-      <CopiesSection detail={detail} />
+      <CopiesSection detail={detail} knownTags={knownTags} />
       <FeaturesSection detail={detail} />
     </div>
   );
@@ -117,7 +117,7 @@ function FilmsSection({ films }: { films: ReleaseDetail["films"] }) {
   );
 }
 
-function CopiesSection({ detail }: { detail: ReleaseDetail }) {
+function CopiesSection({ detail, knownTags }: { detail: ReleaseDetail; knownTags: string[] }) {
   const { copies, release } = detail;
   return (
     <section className="space-y-3">
@@ -149,7 +149,7 @@ function CopiesSection({ detail }: { detail: ReleaseDetail }) {
                 </div>
                 {c.notes && <p className="text-muted">{c.notes}</p>}
               </div>
-              <EditCopyForm copy={c} releaseId={release.id} />
+              <EditCopyForm copy={c} releaseId={release.id} knownTags={knownTags} />
               <ConfirmButton action={deleteCopy.bind(null, c.id, release.id)} confirmText="Remove this copy?">
                 Remove
               </ConfirmButton>
@@ -161,7 +161,7 @@ function CopiesSection({ detail }: { detail: ReleaseDetail }) {
         <summary className="cursor-pointer text-sm font-medium">Add a copy</summary>
         {/* Linked from the scan page; browsers open a closed <details> to reveal a fragment target inside it. */}
         <div id="add-copy" className="scroll-mt-4 pt-4">
-          <AddCopyForm releaseId={release.id} />
+          <AddCopyForm releaseId={release.id} knownTags={knownTags} />
         </div>
       </details>
     </section>

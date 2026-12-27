@@ -24,6 +24,7 @@ export type ReleasePrefill = {
   title?: string;
   year?: number | null;
   lineId?: number;
+  spineNumber?: number;
   format?: string;
   editionType?: string;
 };
@@ -44,6 +45,7 @@ export function ReleaseForm({ labels, release, films = [], prefill }: Props) {
     upc: prefill?.upc,
     title: prefill?.title,
     lineId: prefill?.lineId,
+    spineNumber: prefill?.spineNumber,
     format: FORMATS.find((f) => f === prefill?.format),
     editionType: EDITION_TYPES.find((e) => e === prefill?.editionType),
   };

@@ -18,7 +18,10 @@ export default function NewReleasePage({ searchParams }: PageProps<"/releases/ne
   );
 }
 
-/** The scan page links here with ?upc=&title=&year=&lineId=&format=&edition= to prefill the form. */
+/**
+ * The scan page links here with ?upc=&title=&year=&lineId=&format=&edition= to prefill the form;
+ * the spine tracker links a missing spine with ?lineId=&spine=.
+ */
 function prefillFrom(sp: Awaited<SearchParams>): ReleasePrefill | undefined {
   const one = (k: string) => {
     const v = sp[k];
@@ -34,10 +37,11 @@ function prefillFrom(sp: Awaited<SearchParams>): ReleasePrefill | undefined {
     title: one("title")?.slice(0, 300),
     year: int("year") ?? null,
     lineId: int("lineId"),
+    spineNumber: int("spine"),
     format: one("format"),
     editionType: one("edition"),
   };
-  return prefill.upc || prefill.title ? prefill : undefined;
+  return prefill.upc || prefill.title || prefill.lineId ? prefill : undefined;
 }
 
 async function NewRelease({ searchParams }: { searchParams: SearchParams }) {

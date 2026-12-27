@@ -1,5 +1,5 @@
 import "server-only";
-import { and, asc, eq, inArray, sql, type SQL } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNotNull, sql, type SQL } from "drizzle-orm";
 import { connection } from "next/server";
 import { db } from "@/db";
 import {
@@ -12,8 +12,11 @@ import {
   releaseFilms,
   releases,
   tags,
+  wishlist,
 } from "@/db/schema";
 import type { CollectionFilters } from "./filters";
+import type { SpineRelease } from "./spines";
+import { fillMonths, toMonth } from "./stats";
 
 const copyCount = sql<number>`(select count(*) from ${copies} where ${copies.releaseId} = ${releases.id})`;
 
@@ -166,3 +169,131 @@ export async function getAllTags() {
   await connection();
   return db.select().from(tags).orderBy(asc(tags.name));
 }
+
+/**
+ * Tag names for the tags input's suggestions, most-used first. Only tags still on at least one copy,
+ * so a tag that was a typo and has since been corrected isn't offered again.
+ */
+export async function getTagSuggestions(): Promise<string[]> {
+  await connection();
+  const uses = sql<number>`count(${copyTags.copyId})`;
+  const rows = await db
+    .select({ name: tags.name })
+    .from(tags)
+    .innerJoin(copyTags, eq(copyTags.tagId, tags.id))
+    .groupBy(tags.id)
+    .orderBy(desc(uses), asc(tags.name));
+  return rows.map((r) => r.name);
+}
+
+/** A release is wishlisted if it is on the wishlist itself, or one of its films is ("any edition will do"). */
+const isWishlisted = sql<number>`exists (
+  select 1 from ${wishlist}
+  where ${wishlist.releaseId} = ${releases.id}
+     or ${wishlist.filmId} in (select ${releaseFilms.filmId} from ${releaseFilms} where ${releaseFilms.releaseId} = ${releases.id})
+)`;
+
+/** Every spine-numbered line with its numbered releases, for the spine tracker. */
+export async function getSpineLines() {
+  await connection();
+  const [lineRows, releaseRows] = await Promise.all([
+    db
+      .select({ line: lines, labelName: labels.name })
+      .from(lines)
+      .innerJoin(labels, eq(labels.id, lines.labelId))
+      .where(eq(lines.hasSpineNumbers, true))
+      .orderBy(asc(labels.name), asc(lines.name)),
+    db
+      .select({
+        id: releases.id,
+        lineId: releases.lineId,
+        spine: releases.spineNumber,
+        title: releases.title,
+        copyCount,
+        wishlisted: isWishlisted,
+      })
+      .from(releases)
+      .innerJoin(lines, eq(lines.id, releases.lineId))
+      .where(and(eq(lines.hasSpineNumbers, true), isNotNull(releases.spineNumber))),
+  ]);
+
+  const byLine = new Map<number, SpineRelease[]>();
+  for (const r of releaseRows) {
+    const list = byLine.get(r.lineId) ?? [];
+    list.push({
+      id: r.id,
+      spine: r.spine!,
+      title: r.title,
+      owned: Number(r.copyCount) > 0,
+      wishlisted: Boolean(Number(r.wishlisted)),
+    });
+    byLine.set(r.lineId, list);
+  }
+  return lineRows.map((r) => ({ ...r, releases: byLine.get(r.line.id) ?? [] }));
+}
+
+/** Totals and breakdowns over owned copies, for the Stats page. */
+export async function getStats() {
+  await connection();
+
+  const copyN = sql<number>`count(${copies.id})`;
+  const spent = sql<number>`coalesce(sum(${copies.pricePaid}), 0)`;
+  const month = sql<string>`substr(${copies.acquiredOn}, 1, 7)`;
+  // acquired_on is a YYYY-MM-DD date input, but don't trust older rows blindly.
+  const hasMonth = sql`${copies.acquiredOn} glob '[0-9][0-9][0-9][0-9]-[0-1][0-9]*'`;
+  const byCopies = [desc(copyN)];
+
+  const [[totals], [filmTotal], byLabel, byFormat, byEdition, byMonth] = await Promise.all([
+    db
+      .select({
+        copies: copyN,
+        releases: sql<number>`count(distinct ${copies.releaseId})`,
+        spent,
+        priced: sql<number>`count(${copies.pricePaid})`,
+        dated: sql<number>`count(case when ${hasMonth} then 1 end)`,
+      })
+      .from(copies),
+    db
+      .select({ films: sql<number>`count(distinct ${releaseFilms.filmId})` })
+      .from(releaseFilms)
+      .where(sql`${releaseFilms.releaseId} in (select ${copies.releaseId} from ${copies})`),
+    db
+      .select({ id: labels.id, name: labels.name, copies: copyN, spent })
+      .from(copies)
+      .innerJoin(releases, eq(releases.id, copies.releaseId))
+      .innerJoin(lines, eq(lines.id, releases.lineId))
+      .innerJoin(labels, eq(labels.id, lines.labelId))
+      .groupBy(labels.id)
+      .orderBy(...byCopies, asc(labels.name)),
+    db
+      .select({ name: releases.format, copies: copyN, spent })
+      .from(copies)
+      .innerJoin(releases, eq(releases.id, copies.releaseId))
+      .groupBy(releases.format)
+      .orderBy(...byCopies, asc(releases.format)),
+    db
+      .select({ name: releases.editionType, copies: copyN, spent })
+      .from(copies)
+      .innerJoin(releases, eq(releases.id, copies.releaseId))
+      .groupBy(releases.editionType)
+      .orderBy(...byCopies, asc(releases.editionType)),
+    db.select({ month, copies: copyN, spent }).from(copies).where(hasMonth).groupBy(month),
+  ]);
+
+  const num = <T extends { copies: number; spent: number }>(rows: T[]) =>
+    rows.map((r) => ({ ...r, copies: Number(r.copies), spent: Number(r.spent) }));
+
+  return {
+    copies: Number(totals.copies),
+    releases: Number(totals.releases),
+    films: Number(filmTotal.films),
+    spent: Number(totals.spent),
+    priced: Number(totals.priced),
+    dated: Number(totals.dated),
+    byLabel: num(byLabel),
+    byFormat: num(byFormat),
+    byEdition: num(byEdition),
+    months: fillMonths(num(byMonth), toMonth(new Date())),
+  };
+}
+export type Stats = Awaited<ReturnType<typeof getStats>>;

@@ -8,11 +8,11 @@ import type { FormState } from "@/lib/validation";
 import { CopyFields } from "./copy-fields";
 import { Field, FormMessage, SubmitButton } from "./form";
 
-export function AddCopyForm({ releaseId }: { releaseId: number }) {
+export function AddCopyForm({ releaseId, knownTags }: { releaseId: number; knownTags: string[] }) {
   const [state, action] = useActionState<FormState, FormData>(addCopy.bind(null, releaseId), { errors: {} });
   return (
     <form action={action} key={JSON.stringify(state.values ?? null)} className="space-y-4">
-      <CopyFields errors={state.errors} values={state.values} />
+      <CopyFields errors={state.errors} values={state.values} knownTags={knownTags} />
       <div className="flex items-center gap-4">
         <SubmitButton>Add copy</SubmitButton>
         <FormMessage message={state.message} />
@@ -39,7 +39,7 @@ function copyFormValues(c: Copy): Record<string, string> {
 }
 
 /** "Edit" toggle for one copy; opens its fields in place and closes after a successful save. */
-export function EditCopyForm({ copy, releaseId }: { copy: Copy; releaseId: number }) {
+export function EditCopyForm({ copy, releaseId, knownTags }: { copy: Copy; releaseId: number; knownTags: string[] }) {
   const [open, setOpen] = useState(false);
   const [state, action] = useActionState<FormState, FormData>(async (prev, formData) => {
     const result = await updateCopy(copy.id, releaseId, prev, formData);
@@ -61,7 +61,9 @@ export function EditCopyForm({ copy, releaseId }: { copy: Copy; releaseId: numbe
       key={JSON.stringify(state.values ?? null)}
       className="order-last basis-full space-y-4 border-t border-border pt-4"
     >
-      <CopyFields errors={state.errors} values={state.values ?? copyFormValues(copy)} idPrefix={`copy-${copy.id}-`} />
+      <CopyFields errors={state.errors} values={state.values ?? copyFormValues(copy)} idPrefix={`copy-${copy.id}-`}
+        knownTags={knownTags}
+      />
       <div className="flex items-center gap-2">
         <SubmitButton>Save copy</SubmitButton>
         <button type="button" className="btn" onClick={() => setOpen(false)}>

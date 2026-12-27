@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { assignUpc } from "@/app/actions";
 import { hasValidCheckDigit, normalizeUpc, type KnownRelease, type ScanResult } from "@/lib/upc";
 import { BarcodeScanner } from "./barcode-scanner";
@@ -40,6 +40,20 @@ export function ScanFlow() {
     setScanKey((k) => k + 1);
     setPhase({ kind: "scanning" });
   }
+
+  // Next keeps this page mounted but hidden after you leave (Cache Components / <Activity>). Coming back
+  // should start a new scan, not show the last result or the digits typed for it. The ref lets the
+  // cleanup see the current phase; it is a no-op while still scanning (e.g. Strict Mode's extra run).
+  const finished = useRef(false);
+  useEffect(() => {
+    finished.current = phase.kind !== "scanning" || typed !== "";
+  }, [phase, typed]);
+  useLayoutEffect(
+    () => () => {
+      if (finished.current) again();
+    },
+    [],
+  );
 
   return (
     <div className="space-y-4">

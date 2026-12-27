@@ -26,6 +26,14 @@ export const viewport: Viewport = {
   ],
 };
 
+const NAV = [
+  ["/", "Collection"],
+  ["/shelf", "Shelf view"],
+  ["/spines", "Spines"],
+  ["/stats", "Stats"],
+  ["/labels", "Labels"],
+] as const;
+
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html
@@ -38,13 +46,15 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
             <Link href="/" className="text-base font-semibold tracking-tight">
               Shelf
             </Link>
-            <Link href="/" className="text-muted hover:text-foreground">
-              Collection
-            </Link>
-            <Link href="/labels" className="text-muted hover:text-foreground">
-              Labels
-            </Link>
-            <Link href="/scan" className="btn ml-auto">
+            {/* Scrolls sideways on narrow phones rather than wrapping the header. */}
+            <div className="-my-2 flex min-w-0 flex-1 gap-4 overflow-x-auto py-2 whitespace-nowrap sm:gap-6">
+              {NAV.map(([href, text]) => (
+                <Link key={href} href={href} className="text-muted hover:text-foreground">
+                  {text}
+                </Link>
+              ))}
+            </div>
+            <Link href="/scan" className="btn">
               Scan
             </Link>
             <Link href="/releases/new" className="btn btn-primary">

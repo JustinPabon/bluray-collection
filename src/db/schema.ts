@@ -157,7 +157,7 @@ export const copies = sqliteTable(
   (t) => [index("copies_release_idx").on(t.releaseId)],
 );
 
-/** Used in M4. Points at a specific release, or at a film when any edition will do. */
+/** Points at a specific release, or at a film when any edition will do. */
 export const wishlist = sqliteTable("wishlist", {
   id: integer("id").primaryKey({ autoIncrement: true }),
   releaseId: integer("release_id").references(() => releases.id, {
@@ -190,7 +190,7 @@ export const copyTags = sqliteTable(
   (t) => [primaryKey({ columns: [t.copyId, t.tagId] })],
 );
 
-/** Used in M4. */
+/** One viewing of a film, optionally from a copy I own. */
 export const watches = sqliteTable("watches", {
   id: integer("id").primaryKey({ autoIncrement: true }),
   filmId: integer("film_id")
@@ -200,6 +200,7 @@ export const watches = sqliteTable("watches", {
     onDelete: "set null",
   }),
   watchedOn: text("watched_on").notNull(),
+  /** Half-stars, 1–10. */
   rating: integer("rating"),
   notes: text("notes"),
 });
@@ -224,4 +225,5 @@ export type Label = typeof labels.$inferSelect;
 export type Line = typeof lines.$inferSelect;
 export type Release = typeof releases.$inferSelect;
 export type Copy = typeof copies.$inferSelect;
+export type Watch = typeof watches.$inferSelect;
 export type Feature = typeof features.$inferSelect;

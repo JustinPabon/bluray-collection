@@ -1,6 +1,8 @@
 import { z } from "zod";
 import { CONDITIONS, EDITION_TYPES, FEATURE_KINDS, FORMATS, REGIONS } from "@/db/schema";
 import { normalizeUpc } from "./upc";
+import { MAX_RATING } from "./watches";
+import { DEFAULT_PRIORITY, PRIORITIES } from "./wishlist";
 
 /** Trim strings and turn empty form fields into undefined. */
 const blank = (v: unknown) => {
@@ -17,6 +19,10 @@ const optPositiveInt = z.preprocess(
 const optDate = z.preprocess(
   blank,
   z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use YYYY-MM-DD").optional(),
+);
+const optMoney = z.preprocess(
+  blank,
+  z.coerce.number("Must be a number").nonnegative("Can't be negative").max(100000).optional(),
 );
 const checkbox = z.preprocess((v) => v === "on" || v === "true" || v === true, z.boolean());
 const optEnum = <T extends readonly [string, ...string[]]>(values: T) =>
@@ -45,10 +51,7 @@ const filmsField = z.preprocess(
 
 export const copyFieldsSchema = z.object({
   acquiredOn: optDate,
-  pricePaid: z.preprocess(
-    blank,
-    z.coerce.number("Must be a number").nonnegative("Can't be negative").max(100000).optional(),
-  ),
+  pricePaid: optMoney,
   store: optText(200),
   condition: optEnum(CONDITIONS),
   hasSlipcover: checkbox,
@@ -64,6 +67,16 @@ export const copyFieldsSchema = z.object({
   ),
 });
 export type CopyFields = z.infer<typeof copyFieldsSchema>;
+
+export const wishFieldsSchema = z.object({
+  targetPrice: optMoney,
+  priority: z.preprocess(
+    blank,
+    z.coerce.number("Choose a priority").int().min(1).max(PRIORITIES.length).default(DEFAULT_PRIORITY),
+  ),
+  notes: optText(2000),
+});
+export type WishFields = z.infer<typeof wishFieldsSchema>;
 
 export const releaseFormSchema = z
   .object({
@@ -84,8 +97,11 @@ export const releaseFormSchema = z
     isOop: checkbox,
     films: filmsField,
     own: checkbox,
+    /** Without a copy: put the release on the wishlist. */
+    wish: checkbox,
   })
-  .and(copyFieldsSchema);
+  .and(copyFieldsSchema)
+  .and(wishFieldsSchema);
 export type ReleaseForm = z.infer<typeof releaseFormSchema>;
 
 export const featureFormSchema = z.object({
@@ -107,9 +123,28 @@ export const lineFormSchema = z.object({
   hasSpineNumbers: checkbox,
 });
 
+/** Wishlisting films directly, when any edition will do. */
+export const wishFilmsSchema = wishFieldsSchema.extend({ films: filmsField });
+
+export const watchFieldsSchema = z.object({
+  watchedOn: z.preprocess(blank, z.iso.date("Enter a date")),
+  rating: z.preprocess(blank, z.coerce.number("Choose a rating").int().min(1).max(MAX_RATING).optional()),
+  copyId: optPositiveInt,
+  notes: optText(2000),
+});
+export type WatchFields = z.infer<typeof watchFieldsSchema>;
+
+export const newWatchSchema = watchFieldsSchema.extend({
+  filmId: z.coerce.number("Choose a film").int().positive("Choose a film"),
+});
+
 export type FieldErrors = Record<string, string>;
-/** `values` echoes the submitted fields back so a failed submit doesn't wipe the form (React resets forms after actions). */
-export type FormState = { errors: FieldErrors; message?: string; values?: Record<string, string> };
+/**
+ * `values` echoes the submitted fields back so a failed submit doesn't wipe the form (React resets forms after actions).
+ * `attempt` counts submits, for forms with controlled selects: keying on it remounts them even when the same
+ * failure comes back twice, where React's reset would otherwise leave the select blank.
+ */
+export type FormState = { errors: FieldErrors; message?: string; values?: Record<string, string>; attempt?: number };
 
 export function formValues(formData: FormData): Record<string, string> {
   const out: Record<string, string> = {};

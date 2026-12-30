@@ -4,8 +4,22 @@ import { Suspense } from "react";
 import { deleteCopy, deleteFeature, deleteRelease } from "@/app/actions";
 import { ConfirmButton } from "@/components/form";
 import { AddCopyForm, AddFeatureForm, EditCopyForm } from "@/components/release-subforms";
+import { LogWatch } from "@/components/watch-forms";
+import { WatchList } from "@/components/watch-list";
+import { WishForReleaseForm } from "@/components/wishlist-forms";
+import { WishRow } from "@/components/wish-row";
 import { parseId } from "@/lib/ids";
-import { getRelease, getTagSuggestions, type ReleaseDetail } from "@/lib/queries";
+import {
+  getRelease,
+  getTagSuggestions,
+  getWatchableFilms,
+  getWatches,
+  getWishlist,
+  type ReleaseDetail,
+  type WatchableFilm,
+  type WatchItem,
+  type WishItem,
+} from "@/lib/queries";
 
 export default function ReleasePage(props: PageProps<"/releases/[id]">) {
   return (
@@ -18,7 +32,13 @@ export default function ReleasePage(props: PageProps<"/releases/[id]">) {
 async function Release({ params }: Pick<PageProps<"/releases/[id]">, "params">) {
   const id = parseId((await params).id);
   if (!id) notFound();
-  const [detail, knownTags] = await Promise.all([getRelease(id), getTagSuggestions()]);
+  const [detail, knownTags, wishes, watches, watchable] = await Promise.all([
+    getRelease(id),
+    getTagSuggestions(),
+    getWishlist(id),
+    getWatches(id),
+    getWatchableFilms(id),
+  ]);
   if (!detail) notFound();
 
   const { release, line, label, films } = detail;
@@ -89,6 +109,8 @@ async function Release({ params }: Pick<PageProps<"/releases/[id]">, "params">) 
 
       <FilmsSection films={films} />
       <CopiesSection detail={detail} knownTags={knownTags} />
+      <WishlistSection releaseId={release.id} wishes={wishes} knownTags={knownTags} />
+      <WatchesSection releaseId={release.id} watches={watches} films={watchable} />
       <FeaturesSection detail={detail} />
     </div>
   );
@@ -164,6 +186,39 @@ function CopiesSection({ detail, knownTags }: { detail: ReleaseDetail; knownTags
           <AddCopyForm releaseId={release.id} knownTags={knownTags} />
         </div>
       </details>
+    </section>
+  );
+}
+
+function WishlistSection({ releaseId, wishes, knownTags }: { releaseId: number; wishes: WishItem[]; knownTags: string[] }) {
+  return (
+    <section className="space-y-3">
+      <h2 className="text-lg font-semibold">Wishlist</h2>
+      {wishes.length > 0 && (
+        <ul className="space-y-2">
+          {wishes.map((w) => (
+            <WishRow key={w.id} wish={w} knownTags={knownTags} />
+          ))}
+        </ul>
+      )}
+      {!wishes.some((w) => w.releaseId === releaseId) && (
+        <details className="card p-3">
+          <summary className="cursor-pointer text-sm font-medium">Wish for this edition</summary>
+          <div className="pt-4">
+            <WishForReleaseForm releaseId={releaseId} />
+          </div>
+        </details>
+      )}
+    </section>
+  );
+}
+
+function WatchesSection({ releaseId, watches, films }: { releaseId: number; watches: WatchItem[]; films: WatchableFilm[] }) {
+  return (
+    <section className="space-y-3">
+      <h2 className="text-lg font-semibold">Watches ({watches.length})</h2>
+      {watches.length > 0 && <WatchList watches={watches} films={films} />}
+      <LogWatch films={films} releaseId={releaseId} />
     </section>
   );
 }

@@ -9,6 +9,7 @@ import { filmInputSchema, type FilmInput, type FormState } from "@/lib/validatio
 import { CopyFields } from "./copy-fields";
 import { FilmPicker } from "./film-picker";
 import { Checkbox, Field, FormMessage, SubmitButton } from "./form";
+import { WishFields } from "./wish-fields";
 
 type Props = {
   labels: LabelWithLines[];
@@ -29,6 +30,13 @@ export type ReleasePrefill = {
   spineNumber?: number;
   format?: string;
   editionType?: string;
+  /** Start on "Add to wishlist" instead of "I own a copy". */
+  want?: boolean;
+  /**
+   * Set when adding an edition for an existing "any edition" wish. Saving with a copy removes that wish;
+   * saving to the wishlist narrows it to this edition. `fields` are its current values.
+   */
+  wish?: { id: number; film: FilmInput; fields: Record<string, string> };
 };
 
 function filmsFromValues(json: string | undefined): FilmInput[] | null {
@@ -77,7 +85,7 @@ export function ReleaseForm(props: Props) {
 function ReleaseFormInner({
   labels,
   release,
-  films = [],
+  films,
   prefill,
   knownTags,
   setResetOnHide,
@@ -96,7 +104,7 @@ function ReleaseFormInner({
     setResetOnHide(true);
     const result = await saveRelease(prev, formData);
     setResetOnHide(false);
-    return result;
+    return { ...result, attempt: (prev.attempt ?? 0) + 1 };
   }, { errors: {} });
   const editing = Boolean(release);
   const errors = state.errors;
@@ -105,21 +113,26 @@ function ReleaseFormInner({
   const v = (name: string, fallback: unknown) => state.values?.[name] ?? (fallback == null ? "" : String(fallback));
   const checked = (name: string, fallback: boolean) => (state.values ? state.values[name] === "on" : fallback);
 
-  const [own, setOwn] = useState(!editing);
+  const [own, setOwn] = useState(!editing && !prefill?.want);
+  const [wish, setWish] = useState(prefill?.want ?? false);
+  // Copies and wishes both have notes, so only echo a failed submit back into the fields it came from.
+  const copyDefaults = state.values?.own === "on" ? state.values : undefined;
+  const wishDefaults = state.values?.wish === "on" ? state.values : prefill?.wish?.fields;
   const spineLineIds = new Set(labels.flatMap((l) => l.lines.filter((ln) => ln.hasSpineNumbers).map((ln) => ln.id)));
   const [lineId, setLineId] = useState(v("lineId", defaults.lineId));
 
   return (
     // key: remount after each failed submit so defaultValues pick up the echoed values
-    <form action={formAction} key={JSON.stringify(state.values ?? null)} className="space-y-8">
+    <form action={formAction} key={state.attempt ?? 0} className="space-y-8">
       {release && <input type="hidden" name="id" value={release.id} />}
+      {prefill?.wish && <input type="hidden" name="wishId" value={prefill.wish.id} />}
 
       <section className="space-y-4">
         <h2 className="text-lg font-semibold">Films</h2>
         <FilmPicker
-          initial={filmsFromValues(state.values?.films) ?? films}
+          initial={filmsFromValues(state.values?.films) ?? films ?? (prefill?.wish ? [prefill.wish.film] : [])}
           error={errors.films}
-          suggestion={prefill?.title ? { title: prefill.title, year: prefill.year ?? null } : undefined}
+          suggestion={prefill?.title && !prefill.wish ? { title: prefill.title, year: prefill.year ?? null } : undefined}
         />
       </section>
 
@@ -246,14 +259,30 @@ function ReleaseFormInner({
             />
             I own a copy
           </label>
-          {own && <CopyFields errors={errors} values={state.values} knownTags={knownTags} />}
+          {own ? (
+            <CopyFields errors={errors} values={copyDefaults} knownTags={knownTags} />
+          ) : (
+            <>
+              <label className="flex items-center gap-2 text-lg font-semibold">
+                <input
+                  type="checkbox"
+                  name="wish"
+                  checked={wish}
+                  onChange={(e) => setWish(e.target.checked)}
+                  className="size-4 accent-accent"
+                />
+                Add to wishlist
+              </label>
+              {wish && <WishFields errors={errors} values={wishDefaults} />}
+            </>
+          )}
         </section>
       )}
 
       <div className="flex items-center gap-4">
         <SubmitButton>{editing ? "Save changes" : "Add release"}</SubmitButton>
         {/* Cancel discards whatever was typed; nothing is saved until submit. */}
-        <Link href={release ? `/releases/${release.id}` : "/"} className="btn" onClick={() => setResetOnHide(true)}>
+        <Link href={release ? `/releases/${release.id}` : prefill?.want ? "/wishlist" : "/"} className="btn" onClick={() => setResetOnHide(true)}>
           Cancel
         </Link>
         <FormMessage message={state.message} isError />

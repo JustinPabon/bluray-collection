@@ -1,5 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { copyFieldsSchema, formValues, labelFormSchema, parseForm, releaseFormSchema } from "@/lib/validation";
+import {
+  copyFieldsSchema,
+  formValues,
+  labelFormSchema,
+  newWatchSchema,
+  parseForm,
+  releaseFormSchema,
+  watchFieldsSchema,
+  wishFieldsSchema,
+} from "@/lib/validation";
 
 function fd(entries: Record<string, string>) {
   const f = new FormData();
@@ -42,6 +51,11 @@ describe("releaseFormSchema", () => {
   it("stores an EAN-13 with a leading zero as the 12-digit UPC-A", () => {
     const r = parseForm(releaseFormSchema, fd({ ...validRelease, upc: "0715515123456" }));
     expect(r.ok && r.data.upc).toBe("715515123456");
+  });
+
+  it("takes wishlist fields for a release without a copy", () => {
+    const r = parseForm(releaseFormSchema, fd({ ...validRelease, wish: "on", priority: "1", targetPrice: "79.99", notes: "pre-order" }));
+    expect(r.ok && r.data).toMatchObject({ own: false, wish: true, priority: 1, targetPrice: 79.99, notes: "pre-order" });
   });
 
   it("reports field errors", () => {
@@ -92,6 +106,37 @@ describe("labelFormSchema", () => {
       const r = parseForm(labelFormSchema, fd({ name: "Arrow", website }));
       expect(r.ok ? null : r.errors.website).toBe("Must be an http(s) URL");
     }
+  });
+});
+
+describe("wishFieldsSchema", () => {
+  it("defaults to medium priority with no target price", () => {
+    const r = parseForm(wishFieldsSchema, fd({ priority: "", targetPrice: "", notes: " " }));
+    expect(r.ok && r.data).toEqual({ priority: 3 });
+  });
+
+  it("rejects an unknown priority and a bad price", () => {
+    const r = parseForm(wishFieldsSchema, fd({ priority: "6", targetPrice: "cheap" }));
+    expect(!r.ok && Object.keys(r.errors).sort()).toEqual(["priority", "targetPrice"]);
+  });
+});
+
+describe("watch schemas", () => {
+  it("needs only a date; rating and copy are optional", () => {
+    const r = parseForm(watchFieldsSchema, fd({ watchedOn: "2026-03-01", rating: "", copyId: "" }));
+    expect(r.ok && r.data).toEqual({ watchedOn: "2026-03-01" });
+  });
+
+  it("rejects a missing or impossible date and an out-of-range rating", () => {
+    for (const watchedOn of ["", "2026-02-30"]) {
+      const r = parseForm(watchFieldsSchema, fd({ watchedOn, rating: "11" }));
+      expect(!r.ok && Object.keys(r.errors).sort()).toEqual(["rating", "watchedOn"]);
+    }
+  });
+
+  it("needs a film for a new watch", () => {
+    const r = parseForm(newWatchSchema, fd({ watchedOn: "2026-03-01", filmId: "" }));
+    expect(!r.ok && r.errors.filmId).toBe("Choose a film");
   });
 });
 

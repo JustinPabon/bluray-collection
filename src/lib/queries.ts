@@ -1,5 +1,5 @@
 import "server-only";
-import { and, asc, desc, eq, inArray, isNotNull, sql, type SQL } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNotNull, or, sql, type SQL } from "drizzle-orm";
 import { connection } from "next/server";
 import { db } from "@/db";
 import {
@@ -12,13 +12,22 @@ import {
   releaseFilms,
   releases,
   tags,
+  watches,
   wishlist,
 } from "@/db/schema";
 import type { CollectionFilters } from "./filters";
 import type { SpineRelease } from "./spines";
 import { fillMonths, toMonth } from "./stats";
+import { editionText } from "./wishlist";
 
 const copyCount = sql<number>`(select count(*) from ${copies} where ${copies.releaseId} = ${releases.id})`;
+
+/** A release is wishlisted if it is on the wishlist itself, or one of its films is ("any edition will do"). */
+const isWishlisted = sql<number>`exists (
+  select 1 from ${wishlist}
+  where ${wishlist.releaseId} = ${releases.id}
+     or ${wishlist.filmId} in (select ${releaseFilms.filmId} from ${releaseFilms} where ${releaseFilms.releaseId} = ${releases.id})
+)`;
 
 function filmsForReleases(releaseIds: number[]) {
   if (releaseIds.length === 0) return Promise.resolve([]);
@@ -73,6 +82,7 @@ export async function listReleases(f: CollectionFilters) {
       hasSpineNumbers: lines.hasSpineNumbers,
       labelName: labels.name,
       copyCount,
+      wishlisted: isWishlisted,
     })
     .from(releases)
     .innerJoin(lines, eq(lines.id, releases.lineId))
@@ -97,6 +107,7 @@ export async function listReleases(f: CollectionFilters) {
   return rows.map((r) => ({
     ...r,
     copyCount: Number(r.copyCount),
+    wishlisted: Boolean(Number(r.wishlisted)),
     films: filmsByRelease.get(r.release.id) ?? [],
   }));
 }
@@ -185,13 +196,6 @@ export async function getTagSuggestions(): Promise<string[]> {
     .orderBy(desc(uses), asc(tags.name));
   return rows.map((r) => r.name);
 }
-
-/** A release is wishlisted if it is on the wishlist itself, or one of its films is ("any edition will do"). */
-const isWishlisted = sql<number>`exists (
-  select 1 from ${wishlist}
-  where ${wishlist.releaseId} = ${releases.id}
-     or ${wishlist.filmId} in (select ${releaseFilms.filmId} from ${releaseFilms} where ${releaseFilms.releaseId} = ${releases.id})
-)`;
 
 /** Every spine-numbered line with its numbered releases, for the spine tracker. */
 export async function getSpineLines() {
@@ -297,3 +301,196 @@ export async function getStats() {
   };
 }
 export type Stats = Awaited<ReturnType<typeof getStats>>;
+
+const editionColumns = {
+  labelName: labels.name,
+  lineName: lines.name,
+  hasSpineNumbers: lines.hasSpineNumbers,
+  spineNumber: releases.spineNumber,
+  format: releases.format,
+  editionType: releases.editionType,
+};
+
+/** Films on one release, as a subquery. */
+const filmIdsOn = (releaseId: number) =>
+  db.select({ id: releaseFilms.filmId }).from(releaseFilms).where(eq(releaseFilms.releaseId, releaseId));
+
+/** Every catalogued edition of the given films, with whether a copy is owned. */
+function editionsOfFilms(filmIds: number[]) {
+  if (filmIds.length === 0) return Promise.resolve([]);
+  return db
+    .select({ filmId: releaseFilms.filmId, id: releases.id, title: releases.title, copyCount, ...editionColumns })
+    .from(releaseFilms)
+    .innerJoin(releases, eq(releases.id, releaseFilms.releaseId))
+    .innerJoin(lines, eq(lines.id, releases.lineId))
+    .innerJoin(labels, eq(labels.id, lines.labelId))
+    .where(inArray(releaseFilms.filmId, filmIds))
+    .orderBy(asc(labels.name), asc(lines.name), asc(releases.id));
+}
+
+/**
+ * The wishlist, most wanted first. With `releaseId`, only entries that release would satisfy: the release itself,
+ * or one of its films ("any edition will do").
+ */
+export async function getWishlist(releaseId?: number) {
+  await connection();
+  const rows = await db
+    .select({ wish: wishlist, release: releases, line: lines, label: labels, film: films })
+    .from(wishlist)
+    .leftJoin(releases, eq(releases.id, wishlist.releaseId))
+    .leftJoin(lines, eq(lines.id, releases.lineId))
+    .leftJoin(labels, eq(labels.id, lines.labelId))
+    .leftJoin(films, eq(films.id, wishlist.filmId))
+    .where(
+      releaseId ? or(eq(wishlist.releaseId, releaseId), inArray(wishlist.filmId, filmIdsOn(releaseId))) : undefined,
+    )
+    .orderBy(asc(wishlist.priority), sql`coalesce(${releases.title}, ${films.title}) collate nocase`, asc(wishlist.id));
+
+  const releaseIds = rows.flatMap((r) => (r.release ? [r.release.id] : []));
+  const [releaseFilmRows, editionRows, ownedRows] = await Promise.all([
+    filmsForReleases(releaseIds),
+    editionsOfFilms(rows.flatMap((r) => (r.film ? [r.film.id] : []))),
+    releaseIds.length
+      ? db.selectDistinct({ id: copies.releaseId }).from(copies).where(inArray(copies.releaseId, releaseIds))
+      : [],
+  ]);
+  const ownedReleases = new Set(ownedRows.map((r) => r.id));
+
+  return rows.flatMap(({ wish, release, line, label, film }) => {
+    const base = { id: wish.id, targetPrice: wish.targetPrice, priority: wish.priority, notes: wish.notes };
+    if (release && line && label) {
+      const onRelease = releaseFilmRows.filter((f) => f.releaseId === release.id).map((f) => f.film);
+      return {
+        ...base,
+        kind: "release" as const,
+        releaseId: release.id,
+        title: release.title,
+        year: onRelease[0]?.year ?? null,
+        posterUrl: onRelease.find((f) => f.posterUrl)?.posterUrl ?? null,
+        detail: editionText({ ...release, labelName: label.name, lineName: line.name, hasSpineNumbers: line.hasSpineNumbers }),
+        isOop: release.isOop,
+        owned: ownedReleases.has(release.id),
+        editions: [],
+      };
+    }
+    if (!film) return [];
+    const editions = editionRows
+      .filter((e) => e.filmId === film.id)
+      .map((e) => ({ id: e.id, title: e.title, text: editionText(e), owned: Number(e.copyCount) > 0 }));
+    return {
+      ...base,
+      kind: "film" as const,
+      releaseId: null,
+      title: film.title,
+      year: film.year,
+      posterUrl: film.posterUrl,
+      detail: "Any edition",
+      isOop: false,
+      owned: editions.some((e) => e.owned),
+      editions,
+    };
+  });
+}
+export type WishItem = Awaited<ReturnType<typeof getWishlist>>[number];
+
+/** An "any edition" wish and its film, to prefill the add-release form. Null for release wishes. */
+export async function getFilmWish(wishId: number) {
+  await connection();
+  const [row] = await db
+    .select({ wish: wishlist, film: films })
+    .from(wishlist)
+    .innerJoin(films, eq(films.id, wishlist.filmId))
+    .where(eq(wishlist.id, wishId))
+    .limit(1);
+  return row ?? null;
+}
+
+/** Watches, newest first; with `releaseId`, only of films on that release (from any copy). */
+export async function getWatches(releaseId?: number) {
+  await connection();
+  const rows = await db
+    .select({
+      watch: watches,
+      filmTitle: films.title,
+      filmYear: films.year,
+      posterUrl: films.posterUrl,
+      release: { id: releases.id, title: releases.title },
+    })
+    .from(watches)
+    .innerJoin(films, eq(films.id, watches.filmId))
+    .leftJoin(copies, eq(copies.id, watches.copyId))
+    .leftJoin(releases, eq(releases.id, copies.releaseId))
+    .where(releaseId ? inArray(watches.filmId, filmIdsOn(releaseId)) : undefined)
+    .orderBy(desc(watches.watchedOn), desc(watches.id));
+  return rows.map(({ watch, ...rest }) => ({ ...watch, ...rest }));
+}
+export type WatchItem = Awaited<ReturnType<typeof getWatches>>[number];
+
+/** Films you can log a watch of, each with the copies it could have been watched from. */
+export async function getWatchableFilms(releaseId?: number) {
+  await connection();
+  const inScope = releaseId ? inArray(films.id, filmIdsOn(releaseId)) : undefined;
+  const [filmRows, copyRows] = await Promise.all([
+    db
+      .select({ id: films.id, title: films.title, year: films.year })
+      .from(films)
+      .where(inScope)
+      .orderBy(sql`${films.title} collate nocase`, asc(films.year)),
+    db
+      .select({
+        filmId: releaseFilms.filmId,
+        id: copies.id,
+        releaseId: releases.id,
+        title: releases.title,
+        acquiredOn: copies.acquiredOn,
+        ...editionColumns,
+      })
+      .from(copies)
+      .innerJoin(releases, eq(releases.id, copies.releaseId))
+      .innerJoin(releaseFilms, eq(releaseFilms.releaseId, releases.id))
+      .innerJoin(films, eq(films.id, releaseFilms.filmId))
+      .innerJoin(lines, eq(lines.id, releases.lineId))
+      .innerJoin(labels, eq(labels.id, lines.labelId))
+      .where(inScope)
+      .orderBy(asc(copies.id)),
+  ]);
+  const byFilm = new Map<number, { id: number; releaseId: number; text: string }[]>();
+  for (const c of copyRows) {
+    const list = byFilm.get(c.filmId) ?? [];
+    const acquired = c.acquiredOn ? ` (acquired ${c.acquiredOn})` : "";
+    list.push({ id: c.id, releaseId: c.releaseId, text: `${c.title}, ${editionText(c)}${acquired}` });
+    byFilm.set(c.filmId, list);
+  }
+  return filmRows.map((f) => ({ ...f, copies: byFilm.get(f.id) ?? [] }));
+}
+export type WatchableFilm = Awaited<ReturnType<typeof getWatchableFilms>>[number];
+
+/** Films on a release you own a copy of that have never been logged as watched, plus the owned-film total. */
+export async function getUnwatchedFilms() {
+  await connection();
+  const rows = await db
+    .select({
+      film: films,
+      releaseId: releases.id,
+      releaseTitle: releases.title,
+      watched: sql<number>`exists (select 1 from ${watches} where ${watches.filmId} = ${films.id})`,
+      ...editionColumns,
+    })
+    .from(films)
+    .innerJoin(releaseFilms, eq(releaseFilms.filmId, films.id))
+    .innerJoin(releases, eq(releases.id, releaseFilms.releaseId))
+    .innerJoin(lines, eq(lines.id, releases.lineId))
+    .innerJoin(labels, eq(labels.id, lines.labelId))
+    .where(sql`${copyCount} > 0`)
+    .orderBy(sql`${films.title} collate nocase`, asc(films.year), asc(releases.id));
+
+  type Entry = { film: typeof films.$inferSelect; editions: { id: number; title: string; text: string }[] };
+  const unwatched = new Map<number, Entry>();
+  for (const r of rows) {
+    if (Number(r.watched)) continue;
+    const entry = unwatched.get(r.film.id) ?? { film: r.film, editions: [] };
+    entry.editions.push({ id: r.releaseId, title: r.releaseTitle, text: editionText(r) });
+    unwatched.set(r.film.id, entry);
+  }
+  return { ownedFilms: new Set(rows.map((r) => r.film.id)).size, films: [...unwatched.values()] };
+}

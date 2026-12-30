@@ -18,6 +18,11 @@ npm run dev                  # http://localhost:3000
 - **Spines** (`/spines`): the spines you've entered for each numbered line, each *owned*, *wishlisted* or *in the catalog but not owned*, plus a list of gaps. **Every number** shows the full run from #1, where a spine you haven't entered links to the add form with the line and spine filled in. Several releases can share a spine (a 4K reissue usually keeps it): the spine counts as owned if any of them is. Mark which lines are numbered on the Labels page.
 - **Stats** (`/stats`): copies, distinct films, total and average spend, acquisitions per month (by acquired date), and copies per label, format and edition. The charts are server-rendered and need no JavaScript; each has a table view.
 
+## Wishlist and watch log
+
+- **Wishlist** (`/wishlist`): things you want, with a priority, an optional target price and notes. Wish for a specific edition (**Wish for a specific edition**, **Add to wishlist** on the add-release form, or its release page), or for a film when any edition will do; **Choose edition** later narrows that to one edition. **Mark acquired** turns a wish into a copy; for an any-edition wish you choose the edition, or add a new one. A copy added any other way doesn't remove the wish, but the entry is marked *you own a copy*.
+- **Watch log** (`/watches`): viewings with a date, a rating in half-stars, notes and the copy you watched. Log one here or from a release page. **Owned, never watched** lists films you own with no logged viewing. Removing a copy or release keeps its watch history.
+
 ## Scanning barcodes
 
 Open **Scan** (`/scan`) and point the camera at the barcode on the back of the case, or type the digits. Shelf looks the code up in this order:
@@ -46,7 +51,7 @@ Shelf is a PWA: on the phone, use **Add to Home Screen** for an app icon with a 
 | --- | --- |
 | `npm run dev` / `build` / `start` | Next.js dev server / production build / serve the build |
 | `npm run dev:https` | Dev server over HTTPS with a self-signed certificate |
-| `npm test` | Unit tests (Vitest): validation, TMDB parsing, filters, UPC lookup, spine gaps, shelf ordering, stats |
+| `npm test` | Unit tests (Vitest): validation, TMDB parsing, filters, UPC lookup, spine gaps, shelf ordering, stats, wishlist and watch helpers |
 | `npm run test:e2e` | Builds, then runs Playwright against a throwaway `data/e2e.db` |
 | `npm run typecheck` / `lint` | `tsc` and ESLint |
 | `npm run db:generate` | Create a migration after editing `src/db/schema.ts` |
@@ -61,6 +66,7 @@ Shelf is a PWA: on the phone, use **Add to Home Screen** for an app icon with a 
 - `src/lib/tmdb.ts` + `src/app/api/tmdb/search`: TMDB client and a proxy, so the key stays server-side.
 - `src/lib/upc.ts`: UPC normalization, the UPCitemdb client, title guessing and the lookup order (no database access, so it's unit-tested with fakes). `src/lib/barcodes.ts` wires it to the database; `src/app/api/barcodes/` serves it to the scan page.
 - `src/lib/spines.ts`, `src/lib/shelf.ts`, `src/lib/stats.ts`: spine-gap computation, shelf grouping and month bucketing for the collector views. Pure functions, unit-tested directly.
+- `src/lib/wishlist.ts`, `src/lib/watches.ts`: priorities, edition descriptions and half-star ratings (stored as 1–10).
 - `src/components/charts.tsx`: small dependency-free bar and column charts.
 - `src/components/barcode-scanner.tsx`: camera scanning with `@zxing/browser`, loaded only on the scan page.
 

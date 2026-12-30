@@ -88,7 +88,10 @@ const SEED: SeedLabel[] = [
     name: "88 Films",
     country: "UK",
     website: "https://88films.us",
-    lines: [{ name: "The Italian Collection", spines: true }],
+    lines: [
+      { name: "88 Films", spines: false },
+      { name: "The Italian Collection", spines: true },
+    ],
   },
 ];
 

@@ -30,6 +30,8 @@ const NAV = [
   ["/", "Collection"],
   ["/shelf", "Shelf view"],
   ["/spines", "Spines"],
+  ["/wishlist", "Wishlist"],
+  ["/watches", "Watch log"],
   ["/stats", "Stats"],
   ["/labels", "Labels"],
 ] as const;

@@ -2,7 +2,7 @@ import Link from "next/link";
 import type { ReleaseListItem } from "@/lib/queries";
 
 export function ReleaseCard({ item }: { item: ReleaseListItem }) {
-  const { release, films, labelName, lineName, hasSpineNumbers, copyCount } = item;
+  const { release, films, labelName, lineName, hasSpineNumbers, copyCount, wishlisted } = item;
   const poster = films.find((f) => f.posterUrl)?.posterUrl;
   const directors = [...new Set(films.flatMap((f) => f.directors))];
   const year = films[0]?.year;
@@ -41,7 +41,7 @@ export function ReleaseCard({ item }: { item: ReleaseListItem }) {
         <div className="flex flex-wrap gap-1">
           {release.editionType !== "standard" && <span className="chip">{release.editionType}</span>}
           {release.isOop && <span className="chip">OOP</span>}
-          {copyCount === 0 && <span className="chip">not owned</span>}
+          {copyCount === 0 && <span className="chip">{wishlisted ? "★ wishlist" : "not owned"}</span>}
           {copyCount > 1 && <span className="chip">{copyCount} copies</span>}
         </div>
       </div>

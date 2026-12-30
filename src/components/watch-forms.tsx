@@ -98,8 +98,10 @@ function WatchForm({
     if (!result.values) onClose();
     return { ...result, attempt: (prev.attempt ?? 0) + 1 };
   }, { errors: {} });
-  const [filmId, setFilmId] = useState(films.length === 1 ? String(films[0].id) : "");
-  const film = films.find((f) => String(f.id) === filmId);
+  // Looked up in the current films each time: this form can stay open while the release's films are edited.
+  const [picked, setPicked] = useState("");
+  const film = films.length === 1 ? films[0] : films.find((f) => String(f.id) === picked);
+  const filmId = film ? String(film.id) : "";
   const v = state.values ?? initial;
 
   // A new watch starts on this release's copy, or on the only copy there is.
@@ -113,14 +115,19 @@ function WatchForm({
     <form action={action} key={state.attempt ?? 0} className="space-y-4">
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         {films.length === 1 ? (
-          <input type="hidden" name="filmId" value={filmId} />
+          <>
+            <input type="hidden" name="filmId" value={filmId} />
+            {state.errors.filmId && (
+              <p className="text-xs text-danger sm:col-span-2 lg:col-span-4">{state.errors.filmId}</p>
+            )}
+          </>
         ) : (
           <Field label="Film" name="filmId" id={`${id}filmId`} errors={state.errors} className="sm:col-span-2 lg:col-span-4">
             <select
               id={`${id}filmId`}
               name="filmId"
               value={filmId}
-              onChange={(e) => setFilmId(e.target.value)}
+              onChange={(e) => setPicked(e.target.value)}
               className="input"
             >
               <option value="">Choose…</option>

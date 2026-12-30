@@ -13,6 +13,18 @@ export function priorityText(value: number): string {
   return PRIORITIES.find((p) => p.value === value)?.text ?? `Priority ${value}`;
 }
 
+type WishDetails = { priority: number; targetPrice: number | null; notes: string | null };
+
+/** One wish out of two for the same film: the higher priority, the first one's price if it has one, and both notes. */
+export function combineWishes(keep: WishDetails, other: WishDetails): WishDetails {
+  const notes = [...new Set([keep.notes, other.notes].filter(Boolean))];
+  return {
+    priority: Math.min(keep.priority, other.priority),
+    targetPrice: keep.targetPrice ?? other.targetPrice,
+    notes: notes.length ? notes.join("\n") : null,
+  };
+}
+
 type Edition = {
   labelName: string;
   lineName: string;

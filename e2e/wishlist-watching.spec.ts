@@ -350,3 +350,103 @@ test("changing a release's films keeps its watch history", async ({ page }) => {
   await entry.getByRole("button", { name: "Remove watch" }).click();
   await deleteRelease(page, "Swapped Film");
 });
+
+/** Search TMDB (answered here, since the tests run without a key) and pick the one result. */
+async function pickTmdbFilm(page: Page, film: { tmdbId: number; title: string; year: number }) {
+  await page.unroute("**/api/tmdb/search?*");
+  await page.route("**/api/tmdb/search?*", (route) =>
+    route.fulfill({ json: { results: [{ ...film, originalTitle: null, posterUrl: null }] } }),
+  );
+  await page.getByRole("searchbox", { name: "Search TMDB for a film" }).fill(film.title);
+  await page.getByRole("button", { name: new RegExp(`${film.title}.*${film.year}`) }).click();
+  await expect(page.getByText(`TMDB #${film.tmdbId}`).filter({ visible: true })).toBeVisible();
+}
+
+async function openFilmWish(page: Page) {
+  await page.goto("/wishlist");
+  await page.getByText("Wish for a film, any edition").click();
+}
+
+test("choosing an edition clears the wish when its manual film is swapped for the TMDB one", async ({ page }) => {
+  await openFilmWish(page);
+  await pickFilm(page, "Chosen Twin", "1977");
+  await page.getByRole("button", { name: "Add to wishlist" }).click();
+  await wishRow(page, "Chosen Twin").getByRole("link", { name: "Choose edition" }).click();
+  await expect(page.getByText("Adding the edition you want of")).toBeVisible();
+  await page.getByRole("button", { name: "Remove", exact: true }).click();
+  await pickTmdbFilm(page, { tmdbId: 990011, title: "Chosen Twin", year: 1977 });
+  await field(page, "Label / line").selectOption({ label: "88 Films" });
+  await page.getByRole("button", { name: "Add release" }).click();
+  await expect(page).toHaveURL(/\/releases\/\d+$/);
+  await page.goto("/wishlist");
+  await expect(wishRow(page, "Chosen Twin")).toHaveCount(1);
+  await expect(wishRow(page, "Chosen Twin")).toContainText("88 Films · BD");
+  await deleteRelease(page, "Chosen Twin");
+});
+
+test("a TMDB wish recognizes an owned film that was typed by hand, and the reverse", async ({ page }) => {
+  await addRelease(page, { film: "Owned Twin", year: "1980", spine: "51", own: true });
+  await openFilmWish(page);
+  await pickTmdbFilm(page, { tmdbId: 990012, title: "Owned Twin", year: 1981 });
+  await page.getByRole("button", { name: "Add to wishlist" }).click();
+  await expect(wishRow(page, "Owned Twin")).toContainText("you own a copy");
+
+  // Typing it by hand now finds the TMDB film, which is already wished for.
+  await openFilmWish(page);
+  await pickFilm(page, "owned twin", "1980");
+  await page.getByRole("button", { name: "Add to wishlist" }).click();
+  await expect(page.getByText("Already on your wishlist.")).toBeVisible();
+  await wishRow(page, "Owned Twin").getByRole("button", { name: "Remove wish" }).click();
+  await expect(wishRow(page, "Owned Twin")).toHaveCount(0);
+  await deleteRelease(page, "Owned Twin");
+});
+
+test("merging two wished-for films combines their wishes", async ({ page }) => {
+  await openFilmWish(page);
+  await pickFilm(page, "Double Wish", "1979");
+  await field(page, "Priority").selectOption({ label: "Must have" });
+  await field(page, "Target price").fill("30");
+  await field(page, "Notes").fill("Typed note");
+  await page.getByRole("button", { name: "Add to wishlist" }).click();
+  await expect(wishRow(page, "Double Wish")).toHaveCount(1);
+
+  // Two years apart: a different film as far as the app can tell.
+  await openFilmWish(page);
+  await pickTmdbFilm(page, { tmdbId: 990013, title: "Double Wish", year: 1977 });
+  await field(page, "Target price").fill("25");
+  await field(page, "Notes").fill("TMDB note");
+  await page.getByRole("button", { name: "Add to wishlist" }).click();
+  await expect(wishRow(page, "Double Wish")).toHaveCount(2);
+
+  // TMDB corrects the year, so the two now match.
+  await openFilmWish(page);
+  await pickTmdbFilm(page, { tmdbId: 990013, title: "Double Wish", year: 1978 });
+  await page.getByRole("button", { name: "Add to wishlist" }).click();
+  await expect(page.getByText("Already on your wishlist.")).toBeVisible();
+  const row = wishRow(page, "Double Wish");
+  await expect(row).toHaveCount(1);
+  await expect(row).toContainText("Must have");
+  await expect(row).toContainText("target $25.00");
+  await expect(row).toContainText("TMDB note");
+  await expect(row).toContainText("Typed note");
+  await row.getByRole("button", { name: "Remove wish" }).click();
+  await expect(row).toHaveCount(0);
+});
+
+test("an open watch form follows a change of the release's film", async ({ page }) => {
+  await addRelease(page, { film: "Wrong Film", year: "1960", spine: "61", own: true });
+  await page.getByRole("button", { name: "Log a watch" }).click();
+  await page.getByRole("link", { name: "Edit", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Edit release" })).toBeVisible(); // or Remove would hit the copy
+  await page.getByRole("button", { name: "Remove", exact: true }).click();
+  await pickFilm(page, "Right Film", "1961");
+  await page.getByRole("button", { name: "Save changes" }).click();
+  await expect(page).toHaveURL(/\/releases\/\d+$/);
+  await expect(page.getByText("Right Film").filter({ visible: true }).first()).toBeVisible();
+  // The form was left open; it has to log the film the release holds now.
+  await page.getByRole("button", { name: "Save watch" }).click();
+  await expect(page.getByRole("heading", { name: "Watches (1)" })).toBeVisible();
+  await expect(page.getByRole("list", { name: "Watches" })).toContainText("Right Film");
+  await page.getByRole("button", { name: "Remove watch" }).click();
+  await deleteRelease(page, "Wrong Film");
+});

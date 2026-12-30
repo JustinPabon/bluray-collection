@@ -72,5 +72,6 @@ Shelf is a PWA: on the phone, use **Add to Home Screen** for an app icon with a 
 
 ## Notes
 
+- A film typed by hand and the same film from TMDB (same title, years at most one apart) are kept as one: saving a release or wish with the TMDB film takes over the manual one's watches, wishes and releases.
 - No authentication yet. Keep it on your machine or LAN until that lands (M5).
 - Next.js 16 with Cache Components: read `AGENTS.md` and `node_modules/next/dist/docs/` before changing routing or data fetching.

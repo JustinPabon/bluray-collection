@@ -29,7 +29,7 @@ export function WishRow({ wish, knownTags }: { wish: WishItem; knownTags: string
           {/* A copy added some other way (a scan, the release page) doesn't remove the wish, so point it out. */}
           {wish.owned && <span className="chip border-wish text-wish">you own a copy</span>}
         </div>
-        {wish.notes && <p className="text-muted">{wish.notes}</p>}
+        {wish.notes && <p className="whitespace-pre-line text-muted">{wish.notes}</p>}
       </div>
       <WishActions wish={wish} knownTags={knownTags} />
     </li>

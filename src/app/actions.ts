@@ -2,7 +2,7 @@
 
 // Single-user app with no auth yet. Don't expose it to the internet until auth is added (planned in M5).
 
-import { and, eq, inArray, isNull } from "drizzle-orm";
+import { and, between, eq, inArray, isNull } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { db } from "@/db";
@@ -22,6 +22,7 @@ import {
 import { isSameFilm } from "@/lib/films";
 import { getMovieDetails, isTmdbConfigured, type FilmDetails } from "@/lib/tmdb";
 import { normalizeUpc } from "@/lib/upc";
+import { combineWishes } from "@/lib/wishlist";
 import {
   copyFieldsSchema,
   featureFormSchema,
@@ -73,37 +74,47 @@ async function resolveFilmDetails(input: FilmInput[]): Promise<FilmDetails[]> {
   );
 }
 
-/** Find or create each film; returns film ids in the same order. */
+/**
+ * Find or create each film; returns film ids in the same order. A film typed by hand and its TMDB entry are kept as
+ * one record: the manual one becomes the TMDB one, or is merged into it if both already exist.
+ */
 async function upsertFilms(tx: Tx, details: FilmDetails[]): Promise<number[]> {
   const ids: number[] = [];
-  for (const d of details) {
-    const match = d.tmdbId
-      ? eq(films.tmdbId, d.tmdbId)
-      : and(
-          isNull(films.tmdbId),
-          eq(films.title, d.title),
-          d.year === null ? isNull(films.year) : eq(films.year, d.year),
-        );
-    const [found] = await tx.select({ id: films.id }).from(films).where(match).limit(1);
-    if (found) {
-      ids.push(found.id);
-      continue;
-    }
-    const [created] = await tx
-      .insert(films)
-      .values({
-        tmdbId: d.tmdbId,
-        title: d.title,
-        originalTitle: d.originalTitle,
-        year: d.year,
-        directors: d.directors,
-        runtime: d.runtime,
-        posterUrl: d.posterUrl,
-      })
-      .returning({ id: films.id });
-    ids.push(created.id);
-  }
+  for (const d of details) ids.push(await upsertFilm(tx, d));
   return [...new Set(ids)];
+}
+
+async function upsertFilm(tx: Tx, d: FilmDetails): Promise<number> {
+  const year = d.year;
+  const twins =
+    year === null
+      ? []
+      : (await tx.select().from(films).where(between(films.year, year - 1, year + 1)))
+          .filter((f) => isSameFilm(f, d))
+          .sort((a, b) => Math.abs(a.year! - year) - Math.abs(b.year! - year));
+  const manualTwins = twins.filter((f) => f.tmdbId === null);
+
+  if (d.tmdbId === null) {
+    const tmdbTwin = twins.find((f) => f.tmdbId !== null);
+    if (tmdbTwin) return tmdbTwin.id;
+    const [found] = await tx
+      .select({ id: films.id })
+      .from(films)
+      .where(and(isNull(films.tmdbId), eq(films.title, d.title), year === null ? isNull(films.year) : eq(films.year, year)))
+      .limit(1);
+    if (found) return found.id;
+  } else {
+    const [found] = await tx.select({ id: films.id }).from(films).where(eq(films.tmdbId, d.tmdbId)).limit(1);
+    const id = found?.id ?? manualTwins[0]?.id;
+    if (id !== undefined) {
+      if (!found) await tx.update(films).set(d).where(eq(films.id, id));
+      for (const twin of manualTwins) if (twin.id !== id) await mergeFilm(tx, twin.id, id);
+      return id;
+    }
+  }
+
+  const [created] = await tx.insert(films).values(d).returning({ id: films.id });
+  return created.id;
 }
 
 /**
@@ -119,7 +130,15 @@ async function mergeFilm(tx: Tx, fromId: number, intoId: number) {
   await tx.delete(releaseFilms).where(and(eq(releaseFilms.filmId, fromId), inArray(releaseFilms.releaseId, holdsBoth)));
   await tx.update(releaseFilms).set({ filmId: intoId }).where(eq(releaseFilms.filmId, fromId));
   await tx.update(watches).set({ filmId: intoId }).where(eq(watches.filmId, fromId));
-  await tx.update(wishlist).set({ filmId: intoId }).where(eq(wishlist.filmId, fromId));
+  const [kept] = await tx.select().from(wishlist).where(eq(wishlist.filmId, intoId)).limit(1);
+  if (kept) {
+    // Both were wished for: one entry is enough.
+    const others = await tx.select().from(wishlist).where(eq(wishlist.filmId, fromId));
+    await tx.update(wishlist).set(others.reduce(combineWishes, combineWishes(kept, kept))).where(eq(wishlist.id, kept.id));
+    await tx.delete(wishlist).where(eq(wishlist.filmId, fromId));
+  } else {
+    await tx.update(wishlist).set({ filmId: intoId }).where(eq(wishlist.filmId, fromId));
+  }
   await tx.delete(films).where(eq(films.id, fromId));
 }
 
@@ -192,7 +211,6 @@ export async function saveRelease(_prev: FormState, formData: FormData): Promise
   try {
     releaseId = await db.transaction(async (tx) => {
       let id: number;
-      let previousFilms: (typeof films.$inferSelect)[] = [];
       if (editingId) {
         const updated = await tx
           .update(releases)
@@ -201,37 +219,27 @@ export async function saveRelease(_prev: FormState, formData: FormData): Promise
           .returning({ id: releases.id });
         if (!updated.length) throw new Error("Release not found");
         id = editingId;
-        previousFilms = (
-          await tx
-            .select({ film: films })
-            .from(releaseFilms)
-            .innerJoin(films, eq(films.id, releaseFilms.filmId))
-            .where(eq(releaseFilms.releaseId, id))
-        ).map((r) => r.film);
         await tx.delete(releaseFilms).where(eq(releaseFilms.releaseId, id));
       } else {
         const [created] = await tx.insert(releases).values(values).returning({ id: releases.id });
         id = created.id;
       }
 
+      const findWish = async () =>
+        wishId ? (await tx.select().from(wishlist).where(eq(wishlist.id, wishId)).limit(1))[0] : undefined;
+      const wishBefore = await findWish();
       const filmIds = await upsertFilms(tx, details);
       await tx.insert(releaseFilms).values(
         filmIds.map((filmId, i) => ({ releaseId: id, filmId, position: i })),
       );
 
-      // A manual film swapped for its TMDB entry is the same film, so keep its history.
-      const replaced = previousFilms.filter((f) => f.tmdbId === null && !filmIds.includes(f.id));
-      if (replaced.length) {
-        const current = await tx.select().from(films).where(inArray(films.id, filmIds));
-        for (const old of replaced) {
-          const match = current.find((f) => f.tmdbId !== null && isSameFilm(old, f));
-          if (match) await mergeFilm(tx, old.id, match.id);
-        }
-      }
-
       if (!editingId) {
         // Only if the release still holds the wished-for film; the form lets you swap films.
-        const filmWish = wishId ? and(eq(wishlist.id, wishId), inArray(wishlist.filmId, filmIds)) : null;
+        // If saving the films merged the wish into another for the same film, that one stands in for it.
+        const merged = wishBefore && !(await findWish());
+        const filmWish = wishBefore
+          ? and(merged ? undefined : eq(wishlist.id, wishBefore.id), inArray(wishlist.filmId, filmIds))
+          : null;
         if (d.own) {
           await insertCopy(tx, id, d);
           if (filmWish) await tx.delete(wishlist).where(filmWish);
@@ -433,8 +441,8 @@ export async function wishForFilms(_prev: FormState, formData: FormData): Promis
       }
       return { added: fresh.length, skipped: filmIds.length - fresh.length };
     });
+    refreshEverything(); // even with nothing added, since saving the films may have merged two
     if (!added) return failed("Already on your wishlist.", formData);
-    refreshEverything();
     const already = skipped ? ` ${skipped} already on the list.` : "";
     return { errors: {}, message: `Added ${added} film${added === 1 ? "" : "s"}.${already}` };
   });

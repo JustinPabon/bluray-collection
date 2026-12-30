@@ -139,8 +139,12 @@ export const newWatchSchema = watchFieldsSchema.extend({
 });
 
 export type FieldErrors = Record<string, string>;
-/** `values` echoes the submitted fields back so a failed submit doesn't wipe the form (React resets forms after actions). */
-export type FormState = { errors: FieldErrors; message?: string; values?: Record<string, string> };
+/**
+ * `values` echoes the submitted fields back so a failed submit doesn't wipe the form (React resets forms after actions).
+ * `attempt` counts submits, for forms with controlled selects: keying on it remounts them even when the same
+ * failure comes back twice, where React's reset would otherwise leave the select blank.
+ */
+export type FormState = { errors: FieldErrors; message?: string; values?: Record<string, string>; attempt?: number };
 
 export function formValues(formData: FormData): Record<string, string> {
   const out: Record<string, string> = {};

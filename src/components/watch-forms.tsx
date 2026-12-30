@@ -43,6 +43,12 @@ export function LogWatch({ films, releaseId }: Props) {
 /** Edit and Remove for one logged watch. The film itself can't be changed. */
 export function WatchActions({ watch, film }: { watch: WatchItem; film: WatchableFilm }) {
   const [open, setOpen] = useState(false);
+  // If the release's films changed since, the copy it was watched from is no longer among the film's copies.
+  const { copyId, release } = watch;
+  const copies =
+    copyId == null || film.copies.some((c) => c.id === copyId)
+      ? film.copies
+      : [...film.copies, { id: copyId, releaseId: release?.id ?? 0, text: release?.title ?? "The copy recorded" }];
   return (
     <>
       <div className="flex gap-2">
@@ -56,7 +62,7 @@ export function WatchActions({ watch, film }: { watch: WatchItem; film: Watchabl
       {open && (
         <div className="basis-full border-t border-border pt-4">
           <WatchForm
-            films={[film]}
+            films={[{ ...film, copies }]}
             save={updateWatch.bind(null, watch.id)}
             initial={{
               watchedOn: watch.watchedOn,
@@ -90,7 +96,7 @@ function WatchForm({
   const [state, action] = useActionState<FormState, FormData>(async (prev, formData) => {
     const result = await save(prev, formData);
     if (!result.values) onClose();
-    return result;
+    return { ...result, attempt: (prev.attempt ?? 0) + 1 };
   }, { errors: {} });
   const [filmId, setFilmId] = useState(films.length === 1 ? String(films[0].id) : "");
   const film = films.find((f) => String(f.id) === filmId);
@@ -104,7 +110,7 @@ function WatchForm({
   const copyId = chosen ?? (suggested ? String(suggested.id) : "");
 
   return (
-    <form action={action} key={JSON.stringify(state.values ?? null)} className="space-y-4">
+    <form action={action} key={state.attempt ?? 0} className="space-y-4">
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         {films.length === 1 ? (
           <input type="hidden" name="filmId" value={filmId} />

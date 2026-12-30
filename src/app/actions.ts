@@ -19,6 +19,7 @@ import {
   watches,
   wishlist,
 } from "@/db/schema";
+import { isSameFilm } from "@/lib/films";
 import { getMovieDetails, isTmdbConfigured, type FilmDetails } from "@/lib/tmdb";
 import { normalizeUpc } from "@/lib/upc";
 import {
@@ -105,6 +106,23 @@ async function upsertFilms(tx: Tx, details: FilmDetails[]): Promise<number[]> {
   return [...new Set(ids)];
 }
 
+/**
+ * Fold a manually added film into its TMDB entry: watches, wishes and every release holding it move over, then the
+ * manual entry goes.
+ */
+async function mergeFilm(tx: Tx, fromId: number, intoId: number) {
+  // A release that already holds both just drops the manual one.
+  const holdsBoth = tx
+    .select({ id: releaseFilms.releaseId })
+    .from(releaseFilms)
+    .where(eq(releaseFilms.filmId, intoId));
+  await tx.delete(releaseFilms).where(and(eq(releaseFilms.filmId, fromId), inArray(releaseFilms.releaseId, holdsBoth)));
+  await tx.update(releaseFilms).set({ filmId: intoId }).where(eq(releaseFilms.filmId, fromId));
+  await tx.update(watches).set({ filmId: intoId }).where(eq(watches.filmId, fromId));
+  await tx.update(wishlist).set({ filmId: intoId }).where(eq(wishlist.filmId, fromId));
+  await tx.delete(films).where(eq(films.id, fromId));
+}
+
 /** Copy columns from validated form fields. Blank fields become null so an edit can clear them. */
 function copyValues(c: CopyFields) {
   return {
@@ -174,6 +192,7 @@ export async function saveRelease(_prev: FormState, formData: FormData): Promise
   try {
     releaseId = await db.transaction(async (tx) => {
       let id: number;
+      let previousFilms: (typeof films.$inferSelect)[] = [];
       if (editingId) {
         const updated = await tx
           .update(releases)
@@ -182,6 +201,13 @@ export async function saveRelease(_prev: FormState, formData: FormData): Promise
           .returning({ id: releases.id });
         if (!updated.length) throw new Error("Release not found");
         id = editingId;
+        previousFilms = (
+          await tx
+            .select({ film: films })
+            .from(releaseFilms)
+            .innerJoin(films, eq(films.id, releaseFilms.filmId))
+            .where(eq(releaseFilms.releaseId, id))
+        ).map((r) => r.film);
         await tx.delete(releaseFilms).where(eq(releaseFilms.releaseId, id));
       } else {
         const [created] = await tx.insert(releases).values(values).returning({ id: releases.id });
@@ -192,6 +218,16 @@ export async function saveRelease(_prev: FormState, formData: FormData): Promise
       await tx.insert(releaseFilms).values(
         filmIds.map((filmId, i) => ({ releaseId: id, filmId, position: i })),
       );
+
+      // A manual film swapped for its TMDB entry is the same film, so keep its history.
+      const replaced = previousFilms.filter((f) => f.tmdbId === null && !filmIds.includes(f.id));
+      if (replaced.length) {
+        const current = await tx.select().from(films).where(inArray(films.id, filmIds));
+        for (const old of replaced) {
+          const match = current.find((f) => f.tmdbId !== null && isSameFilm(old, f));
+          if (match) await mergeFilm(tx, old.id, match.id);
+        }
+      }
 
       if (!editingId) {
         // Only if the release still holds the wished-for film; the form lets you swap films.
@@ -342,6 +378,20 @@ const failed = (message: string, formData: FormData): FormState => ({
   values: formValues(formData),
 });
 
+/** Runs a form's database work; an unexpected error becomes a message, so what was typed isn't lost. */
+async function saving(formData: FormData, run: () => Promise<FormState>): Promise<FormState> {
+  try {
+    return await run();
+  } catch (err) {
+    return saveFailed(err, formData);
+  }
+}
+
+function saveFailed(err: unknown, formData: FormData): FormState {
+  console.error(err);
+  return failed("Couldn't save. Check the server log for details.", formData);
+}
+
 function wishValues(w: WishFields) {
   return { targetPrice: w.targetPrice ?? null, priority: w.priority, notes: w.notes ?? null };
 }
@@ -349,54 +399,60 @@ function wishValues(w: WishFields) {
 export async function wishForRelease(releaseId: number, _prev: FormState, formData: FormData): Promise<FormState> {
   const parsed = parseForm(wishFieldsSchema, formData);
   if (!parsed.ok) return { errors: parsed.errors, values: formValues(formData) };
-  const problem = await db.transaction(async (tx) => {
-    const [release] = await tx.select({ id: releases.id }).from(releases).where(eq(releases.id, releaseId)).limit(1);
-    if (!release) return "That release no longer exists.";
-    const [dup] = await tx.select({ id: wishlist.id }).from(wishlist).where(eq(wishlist.releaseId, releaseId)).limit(1);
-    if (dup) return "Already on your wishlist.";
-    await tx.insert(wishlist).values({ releaseId, ...wishValues(parsed.data) });
-    return null;
+  return saving(formData, async (): Promise<FormState> => {
+    const problem = await db.transaction(async (tx) => {
+      const [release] = await tx.select({ id: releases.id }).from(releases).where(eq(releases.id, releaseId)).limit(1);
+      if (!release) return "That release no longer exists.";
+      const [dup] = await tx.select({ id: wishlist.id }).from(wishlist).where(eq(wishlist.releaseId, releaseId)).limit(1);
+      if (dup) return "Already on your wishlist.";
+      await tx.insert(wishlist).values({ releaseId, ...wishValues(parsed.data) });
+      return null;
+    });
+    if (problem) return failed(problem, formData);
+    refreshEverything();
+    return { errors: {}, message: "Added to your wishlist." };
   });
-  if (problem) return failed(problem, formData);
-  refreshEverything();
-  return { errors: {}, message: "Added to your wishlist." };
 }
 
 /** Wishlist films when any edition will do. Films already wished for are left as they are. */
 export async function wishForFilms(_prev: FormState, formData: FormData): Promise<FormState> {
   const parsed = parseForm(wishFilmsSchema, formData);
   if (!parsed.ok) return { errors: parsed.errors, values: formValues(formData) };
-  const details = await resolveFilmDetails(parsed.data.films);
-  const { added, skipped } = await db.transaction(async (tx) => {
-    const filmIds = await upsertFilms(tx, details);
-    const existing = await tx
-      .select({ filmId: wishlist.filmId })
-      .from(wishlist)
-      .where(inArray(wishlist.filmId, filmIds));
-    const have = new Set(existing.map((e) => e.filmId));
-    const fresh = filmIds.filter((id) => !have.has(id));
-    if (fresh.length) {
-      await tx.insert(wishlist).values(fresh.map((filmId) => ({ filmId, ...wishValues(parsed.data) })));
-    }
-    return { added: fresh.length, skipped: filmIds.length - fresh.length };
+  return saving(formData, async (): Promise<FormState> => {
+    const details = await resolveFilmDetails(parsed.data.films);
+    const { added, skipped } = await db.transaction(async (tx) => {
+      const filmIds = await upsertFilms(tx, details);
+      const existing = await tx
+        .select({ filmId: wishlist.filmId })
+        .from(wishlist)
+        .where(inArray(wishlist.filmId, filmIds));
+      const have = new Set(existing.map((e) => e.filmId));
+      const fresh = filmIds.filter((id) => !have.has(id));
+      if (fresh.length) {
+        await tx.insert(wishlist).values(fresh.map((filmId) => ({ filmId, ...wishValues(parsed.data) })));
+      }
+      return { added: fresh.length, skipped: filmIds.length - fresh.length };
+    });
+    if (!added) return failed("Already on your wishlist.", formData);
+    refreshEverything();
+    const already = skipped ? ` ${skipped} already on the list.` : "";
+    return { errors: {}, message: `Added ${added} film${added === 1 ? "" : "s"}.${already}` };
   });
-  if (!added) return failed("Already on your wishlist.", formData);
-  refreshEverything();
-  const already = skipped ? ` ${skipped} already on the list.` : "";
-  return { errors: {}, message: `Added ${added} film${added === 1 ? "" : "s"}.${already}` };
 }
 
 export async function updateWish(wishId: number, _prev: FormState, formData: FormData): Promise<FormState> {
   const parsed = parseForm(wishFieldsSchema, formData);
   if (!parsed.ok) return { errors: parsed.errors, values: formValues(formData) };
-  const updated = await db
-    .update(wishlist)
-    .set(wishValues(parsed.data))
-    .where(eq(wishlist.id, wishId))
-    .returning({ id: wishlist.id });
-  if (!updated.length) return failed("That wishlist entry no longer exists.", formData);
-  refreshEverything();
-  return { errors: {}, message: "Saved." };
+  return saving(formData, async (): Promise<FormState> => {
+    const updated = await db
+      .update(wishlist)
+      .set(wishValues(parsed.data))
+      .where(eq(wishlist.id, wishId))
+      .returning({ id: wishlist.id });
+    if (!updated.length) return failed("That wishlist entry no longer exists.", formData);
+    refreshEverything();
+    return { errors: {}, message: "Saved." };
+  });
 }
 
 export async function deleteWish(wishId: number) {
@@ -418,19 +474,21 @@ async function chosenEdition(tx: Tx, filmId: number | null, formData: FormData):
 
 /** Narrow an any-edition wish to one catalogued edition, keeping its priority, target price and notes. */
 export async function chooseEdition(wishId: number, _prev: FormState, formData: FormData): Promise<FormState> {
-  const problem = await db.transaction(async (tx): Promise<FormState | null> => {
-    const [wish] = await tx.select().from(wishlist).where(eq(wishlist.id, wishId)).limit(1);
-    if (!wish?.filmId) return failed("That any-edition wish no longer exists.", formData);
-    const releaseId = await chosenEdition(tx, wish.filmId, formData);
-    if (!releaseId) return { errors: { releaseId: "Choose an edition" }, values: formValues(formData) };
-    const [dup] = await tx.select({ id: wishlist.id }).from(wishlist).where(eq(wishlist.releaseId, releaseId)).limit(1);
-    if (dup) return { errors: { releaseId: "That edition is already on your wishlist" }, values: formValues(formData) };
-    await tx.update(wishlist).set({ releaseId, filmId: null }).where(eq(wishlist.id, wishId));
-    return null;
+  return saving(formData, async (): Promise<FormState> => {
+    const problem = await db.transaction(async (tx): Promise<FormState | null> => {
+      const [wish] = await tx.select().from(wishlist).where(eq(wishlist.id, wishId)).limit(1);
+      if (!wish?.filmId) return failed("That any-edition wish no longer exists.", formData);
+      const releaseId = await chosenEdition(tx, wish.filmId, formData);
+      if (!releaseId) return { errors: { releaseId: "Choose an edition" }, values: formValues(formData) };
+      const [dup] = await tx.select({ id: wishlist.id }).from(wishlist).where(eq(wishlist.releaseId, releaseId)).limit(1);
+      if (dup) return { errors: { releaseId: "That edition is already on your wishlist" }, values: formValues(formData) };
+      await tx.update(wishlist).set({ releaseId, filmId: null }).where(eq(wishlist.id, wishId));
+      return null;
+    });
+    if (problem) return problem;
+    refreshEverything();
+    return { errors: {}, message: "Saved." };
   });
-  if (problem) return problem;
-  refreshEverything();
-  return { errors: {}, message: "Saved." };
 }
 
 /** "Mark acquired": turn a wish into a Copy. A film wish also says which edition was bought (`releaseId`). */
@@ -451,7 +509,7 @@ export async function acquireWish(wishId: number, _prev: FormState, formData: Fo
     await insertCopy(tx, releaseId, parsed.data);
     await tx.delete(wishlist).where(eq(wishlist.id, wishId));
     return { releaseId };
-  });
+  }).catch((err: unknown) => ({ state: saveFailed(err, formData) }));
 
   if ("state" in result) return result.state;
   refreshEverything();
@@ -476,29 +534,34 @@ async function copyHoldsFilm(copyId: number, filmId: number) {
 export async function logWatch(_prev: FormState, formData: FormData): Promise<FormState> {
   const parsed = parseForm(newWatchSchema, formData);
   if (!parsed.ok) return { errors: parsed.errors, values: formValues(formData) };
-  const { filmId, copyId } = parsed.data;
-  const [film] = await db.select({ id: films.id }).from(films).where(eq(films.id, filmId)).limit(1);
-  if (!film) return { errors: { filmId: "That film no longer exists" }, values: formValues(formData) };
-  if (copyId && !(await copyHoldsFilm(copyId, filmId))) {
-    return { errors: { copyId: "That copy doesn't have this film" }, values: formValues(formData) };
-  }
-  await db.insert(watches).values({ filmId, ...watchValues(parsed.data) });
-  refreshEverything();
-  return { errors: {}, message: "Watch logged." };
+  return saving(formData, async (): Promise<FormState> => {
+    const { filmId, copyId } = parsed.data;
+    const [film] = await db.select({ id: films.id }).from(films).where(eq(films.id, filmId)).limit(1);
+    if (!film) return { errors: { filmId: "That film no longer exists" }, values: formValues(formData) };
+    if (copyId && !(await copyHoldsFilm(copyId, filmId))) {
+      return { errors: { copyId: "That copy doesn't have this film" }, values: formValues(formData) };
+    }
+    await db.insert(watches).values({ filmId, ...watchValues(parsed.data) });
+    refreshEverything();
+    return { errors: {}, message: "Watch logged." };
+  });
 }
 
 export async function updateWatch(watchId: number, _prev: FormState, formData: FormData): Promise<FormState> {
   const parsed = parseForm(watchFieldsSchema, formData);
   if (!parsed.ok) return { errors: parsed.errors, values: formValues(formData) };
-  const [watch] = await db.select({ filmId: watches.filmId }).from(watches).where(eq(watches.id, watchId)).limit(1);
-  if (!watch) return failed("That watch no longer exists.", formData);
-  const { copyId } = parsed.data;
-  if (copyId && !(await copyHoldsFilm(copyId, watch.filmId))) {
-    return { errors: { copyId: "That copy doesn't have this film" }, values: formValues(formData) };
-  }
-  await db.update(watches).set(watchValues(parsed.data)).where(eq(watches.id, watchId));
-  refreshEverything();
-  return { errors: {}, message: "Saved." };
+  return saving(formData, async (): Promise<FormState> => {
+    const [watch] = await db.select({ filmId: watches.filmId, copyId: watches.copyId }).from(watches).where(eq(watches.id, watchId)).limit(1);
+    if (!watch) return failed("That watch no longer exists.", formData);
+    const { copyId } = parsed.data;
+    // The copy already recorded stays valid even if its release's films have changed since.
+    if (copyId && copyId !== watch.copyId && !(await copyHoldsFilm(copyId, watch.filmId))) {
+      return { errors: { copyId: "That copy doesn't have this film" }, values: formValues(formData) };
+    }
+    await db.update(watches).set(watchValues(parsed.data)).where(eq(watches.id, watchId));
+    refreshEverything();
+    return { errors: {}, message: "Saved." };
+  });
 }
 
 export async function deleteWatch(watchId: number) {

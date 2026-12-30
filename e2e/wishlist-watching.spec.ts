@@ -240,3 +240,113 @@ test("choose the edition for an any-edition wish, new or already in the catalog"
   await expect(rows).toContainText("target $27.99");
   await deleteRelease(page, "Narrowed Film");
 });
+
+test("a failed save as owned doesn't lose the wish's own values", async ({ page }) => {
+  await page.goto("/wishlist");
+  await page.getByText("Wish for a film, any edition").click();
+  await pickFilm(page, "Kept Wish", "1985");
+  await field(page, "Priority").selectOption({ label: "Must have" });
+  await field(page, "Target price").fill("27.99");
+  await field(page, "Notes").fill("Pre-order");
+  await page.getByRole("button", { name: "Add to wishlist" }).click();
+  await wishRow(page, "Kept Wish").getByRole("button", { name: "Mark acquired" }).click();
+  await page.getByRole("link", { name: "Add the edition you got" }).click();
+  await field(page, "Notes").fill("A note about the copy");
+  await page.getByRole("button", { name: "Add release" }).click();
+  await expect(page.getByText("Choose a line")).toBeVisible();
+
+  await page.getByRole("checkbox", { name: "I own a copy" }).uncheck();
+  await page.getByRole("checkbox", { name: "Add to wishlist" }).check();
+  await expect(field(page, "Priority").locator("option:checked")).toHaveText("Must have");
+  await expect(field(page, "Target price")).toHaveValue("27.99");
+  await expect(field(page, "Notes")).toHaveValue("Pre-order");
+
+  await page.goto("/wishlist");
+  await wishRow(page, "Kept Wish").getByRole("button", { name: "Remove wish" }).click();
+  await expect(wishRow(page, "Kept Wish")).toHaveCount(0);
+});
+
+/** Submits and waits for the server's answer, for when a repeat failure looks the same as the first. */
+async function submit(page: Page, button: string) {
+  const answered = page.waitForResponse((r) => r.request().method() === "POST");
+  await page.getByRole("button", { name: button }).click();
+  await (await answered).finished();
+  await expect(page.getByRole("button", { name: button })).toBeEnabled();
+}
+
+test("failing the same way twice keeps the chosen film and line", async ({ page }) => {
+  // A second film, so the watch form has a film select.
+  await addRelease(page, { film: "Another Film", year: "1991", spine: "41", own: false });
+
+  await page.goto("/watches");
+  await page.getByRole("button", { name: "Log a watch" }).click();
+  await expect(field(page, "Watched on")).toBeVisible();
+
+  await page.goto("/releases/new");
+  await pickFilm(page, "Twice Failed", "1990");
+  await field(page, "Label / line").selectOption({ label: "88 Films" });
+  await field(page, "Release title").fill("Twice Failed");
+  await field(page, "Price paid").fill("oops");
+  await submit(page, "Add release");
+  await submit(page, "Add release");
+  await expect.soft(field(page, "Label / line").locator("option:checked")).toHaveText("88 Films");
+  await field(page, "Label / line").selectOption({ label: "88 Films" });
+  await field(page, "Price paid").fill("20");
+  await page.getByRole("button", { name: "Add release" }).click();
+  await expect(page).toHaveURL(/\/releases\/\d+$/);
+
+  await page.goto("/watches");
+  await page.getByRole("button", { name: "Log a watch" }).click();
+  await field(page, "Film").selectOption({ label: "Twice Failed (1990)" });
+  await field(page, "Watched on").fill("");
+  await submit(page, "Save watch");
+  await submit(page, "Save watch");
+  await expect(field(page, "Film").locator("option:checked")).toHaveText("Twice Failed (1990)");
+  await field(page, "Watched on").fill("2026-04-01");
+  await page.getByRole("button", { name: "Save watch" }).click();
+  const entry = page.getByRole("list", { name: "Watches" }).getByRole("listitem").filter({ hasText: "2026-04-01" });
+  await entry.getByRole("button", { name: "Remove watch" }).click();
+  await deleteRelease(page, "Twice Failed");
+  await deleteRelease(page, "Another Film");
+});
+
+test("changing a release's films keeps its watch history", async ({ page }) => {
+  await page.route("**/api/tmdb/search?*", (route) =>
+    route.fulfill({
+      json: { results: [{ tmdbId: 990001, title: "Swapped Film", year: 1977, originalTitle: null, posterUrl: null }] },
+    }),
+  );
+  await addRelease(page, { film: "Swapped Film", year: "1977", spine: "31", own: true });
+  const releaseUrl = page.url();
+  await page.getByRole("button", { name: "Log a watch" }).click();
+  await field(page, "Watched on").fill("2026-05-05");
+  await page.getByRole("button", { name: "Save watch" }).click();
+  await expect(page.getByRole("heading", { name: "Watches (1)" })).toBeVisible();
+
+  // Replacing a manual film with its TMDB entry carries the history over.
+  await page.goto(`${releaseUrl}/edit`);
+  await page.getByRole("button", { name: "Remove", exact: true }).click();
+  await page.getByRole("searchbox", { name: "Search TMDB for a film" }).fill("Swapped");
+  await page.getByRole("button", { name: /Swapped Film/ }).click();
+  await expect(page.getByText("TMDB #990001")).toBeVisible();
+  await page.getByRole("button", { name: "Save changes" }).click();
+  await expect(page.getByRole("heading", { name: "My copies (1)" })).toBeVisible();
+  await expect.soft(page.getByRole("heading", { name: "Watches (1)" })).toBeVisible();
+
+  // Swapping in a different film doesn't, but editing that old watch keeps the copy it was watched from.
+  await page.goto(`${releaseUrl}/edit`);
+  await page.getByRole("button", { name: "Remove", exact: true }).click();
+  await pickFilm(page, "Other Film", "1978");
+  await page.getByRole("button", { name: "Save changes" }).click();
+  await expect(page.getByRole("heading", { name: "Watches (0)" })).toBeVisible();
+  await page.goto("/watches");
+  const entry = page.getByRole("list", { name: "Watches" }).getByRole("listitem").filter({ hasText: "2026-05-05" });
+  await entry.getByRole("button", { name: "Edit watch" }).click();
+  await field(page, "Rating").selectOption("8");
+  await page.getByRole("button", { name: "Save changes" }).click();
+  await expect(page.getByRole("button", { name: "Save changes" })).toHaveCount(0);
+  await expect(entry.getByRole("img", { name: "Rated 4 out of 5" })).toBeVisible();
+  await expect(entry).toContainText("from Swapped Film");
+  await entry.getByRole("button", { name: "Remove watch" }).click();
+  await deleteRelease(page, "Swapped Film");
+});

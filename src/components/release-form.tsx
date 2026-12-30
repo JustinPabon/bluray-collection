@@ -104,7 +104,7 @@ function ReleaseFormInner({
     setResetOnHide(true);
     const result = await saveRelease(prev, formData);
     setResetOnHide(false);
-    return result;
+    return { ...result, attempt: (prev.attempt ?? 0) + 1 };
   }, { errors: {} });
   const editing = Boolean(release);
   const errors = state.errors;
@@ -115,12 +115,15 @@ function ReleaseFormInner({
 
   const [own, setOwn] = useState(!editing && !prefill?.want);
   const [wish, setWish] = useState(prefill?.want ?? false);
+  // Copies and wishes both have notes, so only echo a failed submit back into the fields it came from.
+  const copyDefaults = state.values?.own === "on" ? state.values : undefined;
+  const wishDefaults = state.values?.wish === "on" ? state.values : prefill?.wish?.fields;
   const spineLineIds = new Set(labels.flatMap((l) => l.lines.filter((ln) => ln.hasSpineNumbers).map((ln) => ln.id)));
   const [lineId, setLineId] = useState(v("lineId", defaults.lineId));
 
   return (
     // key: remount after each failed submit so defaultValues pick up the echoed values
-    <form action={formAction} key={JSON.stringify(state.values ?? null)} className="space-y-8">
+    <form action={formAction} key={state.attempt ?? 0} className="space-y-8">
       {release && <input type="hidden" name="id" value={release.id} />}
       {prefill?.wish && <input type="hidden" name="wishId" value={prefill.wish.id} />}
 
@@ -257,7 +260,7 @@ function ReleaseFormInner({
             I own a copy
           </label>
           {own ? (
-            <CopyFields errors={errors} values={state.values} knownTags={knownTags} />
+            <CopyFields errors={errors} values={copyDefaults} knownTags={knownTags} />
           ) : (
             <>
               <label className="flex items-center gap-2 text-lg font-semibold">
@@ -270,7 +273,7 @@ function ReleaseFormInner({
                 />
                 Add to wishlist
               </label>
-              {wish && <WishFields errors={errors} values={state.values ?? prefill?.wish?.fields} />}
+              {wish && <WishFields errors={errors} values={wishDefaults} />}
             </>
           )}
         </section>

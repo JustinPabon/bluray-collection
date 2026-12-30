@@ -65,6 +65,17 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
           </nav>
         </header>
         <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-6">{children}</main>
+        {/* Required by TMDB's terms: keep the notice's wording and the logo file unmodified, smaller than our own name. */}
+        <footer className="border-t border-border bg-surface">
+          <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-x-4 gap-y-2 px-4 py-4 text-xs text-muted">
+            <h2 className="font-medium">Credits</h2>
+            <a href="https://www.themoviedb.org" target="_blank" rel="noreferrer">
+              {/* eslint-disable-next-line @next/next/no-img-element -- small static SVG; no need for next/image here */}
+              <img src="/tmdb-logo.svg" alt="TMDB" width={92} height={12} />
+            </a>
+            <p>This product uses the TMDB API but is not endorsed or certified by TMDB.</p>
+          </div>
+        </footer>
       </body>
     </html>
   );

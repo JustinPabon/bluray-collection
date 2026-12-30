@@ -12,6 +12,8 @@ npm run db:seed              # adds common boutique labels and lines (safe to re
 npm run dev                  # http://localhost:3000
 ```
 
+Film data and posters come from [TMDB](https://www.themoviedb.org). This product uses the TMDB API but is not endorsed or certified by TMDB. TMDB's terms require that notice and their logo, so keep the credit in the page footer.
+
 ## Collector views
 
 - **Shelf view** (`/shelf`): covers of everything you own, grouped by label and spine (the default), by director, or by decade.

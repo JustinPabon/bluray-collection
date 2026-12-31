@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { Suspense } from "react";
 import { listReleases, type ReleaseListItem } from "@/lib/queries";
-import { arrangeShelf, parseShelfSort, releaseYear, SHELF_SORTS, type ShelfSort } from "@/lib/shelf";
+import { arrangeShelf, parseShelfSort, primaryDirector, releaseYear, SHELF_SORTS, type ShelfSort } from "@/lib/shelf";
 
 export const metadata: Metadata = { title: "Shelf view · Shelf" };
 
@@ -80,7 +80,7 @@ function Cover({ item, sort }: { item: ReleaseListItem; sort: ShelfSort }) {
   const poster = films.find((f) => f.posterUrl)?.posterUrl;
   const year = releaseYear(item);
   const spine = hasSpineNumbers && release.spineNumber != null ? `#${release.spineNumber}` : null;
-  const caption = sort === "label" ? spine : [year, sort === "director" ? null : films[0]?.directors[0]].filter(Boolean).join(" · ");
+  const caption = sort === "label" ? spine : [year, sort === "director" ? null : primaryDirector(item)].filter(Boolean).join(" · ");
   const sub = sort === "label" ? null : labelName;
 
   return (

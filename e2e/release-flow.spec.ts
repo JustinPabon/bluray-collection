@@ -21,6 +21,16 @@ test("label websites are links that open in a new tab", async ({ page }) => {
   await expect(link).toHaveAttribute("target", "_blank");
 });
 
+test("the footer credits TMDB with its notice and logo", async ({ page }) => {
+  await page.goto("/");
+  const footer = page.getByRole("contentinfo");
+  await expect(footer).toContainText("This product uses the TMDB API but is not endorsed or certified by TMDB.");
+  const logo = footer.getByRole("img", { name: "TMDB" });
+  await expect(logo).toBeVisible();
+  // A broken image still counts as visible, so check that the file loaded.
+  await expect.poll(() => logo.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0);
+});
+
 test("add a release with a copy, find it, then delete it", async ({ page }) => {
   await page.goto("/releases/new");
 

@@ -251,6 +251,8 @@ test("a failed save as owned doesn't lose the wish's own values", async ({ page 
   await page.getByRole("button", { name: "Add to wishlist" }).click();
   await wishRow(page, "Kept Wish").getByRole("button", { name: "Mark acquired" }).click();
   await page.getByRole("link", { name: "Add the edition you got" }).click();
+  // The wishlist has a Notes field too, so wait for the add form before typing.
+  await expect(page.getByText("Adding the edition you got of")).toBeVisible();
   await field(page, "Notes").fill("A note about the copy");
   await page.getByRole("button", { name: "Add release" }).click();
   await expect(page.getByText("Choose a line")).toBeVisible();

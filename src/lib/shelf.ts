@@ -28,9 +28,9 @@ export function releaseYear(item: ShelfItem): number | null {
   return years.length ? Math.min(...years) : null;
 }
 
-/** The first film's first credited director. */
+/** The first credited director of the first film that has one (films added by hand have none). */
 export function primaryDirector(item: ShelfItem): string | null {
-  return item.films[0]?.directors[0] ?? null;
+  return item.films.find((f) => f.directors.length > 0)?.directors[0] ?? null;
 }
 
 /**

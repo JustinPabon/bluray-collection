@@ -71,6 +71,16 @@ describe("arrangeShelf", () => {
     ]);
   });
 
+  it("by director: skips films with no director, such as ones added by hand", () => {
+    const films = [
+      { year: null, directors: [] },
+      { year: 1983, directors: ["David Cronenberg"] },
+    ];
+    expect(view(arrangeShelf([item("Videodrome", { films })], "director"))).toEqual([
+      ["David Cronenberg", ["Videodrome"]],
+    ]);
+  });
+
   it("by year: decades ascending, box sets use their earliest film, unknown last", () => {
     const items = [
       item("Box Set", { films: [{ year: 1988, directors: [] }, { year: 1979, directors: [] }] }),
